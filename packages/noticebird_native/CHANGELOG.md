@@ -1,3 +1,9 @@
+## 0.10.1
+
+- The example imports `package:material_ui/material_ui.dart`, since Flutter
+  3.50 deprecates `package:flutter/material.dart` and `flutter analyze`
+  failed on it. No change to the plugin.
+
 ## 0.10.0
 
 - Android: an exit `REASON_SIGNALED` with status `SIGKILL` (9) while in the

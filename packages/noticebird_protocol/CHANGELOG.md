@@ -1,3 +1,8 @@
+## 0.10.1
+
+Moves with `noticebird_flutter` and `noticebird_native` 0.10.1, whose examples
+build on `material_ui`. No change in this package.
+
 ## 0.10.0
 
 Moves with `noticebird`, `noticebird_flutter` and `noticebird_native` 0.10.0.

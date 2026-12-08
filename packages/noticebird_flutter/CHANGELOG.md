@@ -1,3 +1,9 @@
+## 0.10.1
+
+- The example imports `package:material_ui/material_ui.dart`, since Flutter
+  3.50 deprecates `package:flutter/material.dart` and `flutter analyze`
+  failed on it. No change to the package.
+
 ## 0.10.0
 
 - The start records the system's memory pressure in the trail:

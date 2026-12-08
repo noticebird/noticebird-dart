@@ -4,7 +4,7 @@ import 'dart:convert';
 import 'package:noticebird/noticebird.dart';
 import 'package:noticebird_native/noticebird_native.dart';
 import 'package:flutter/foundation.dart';
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:flutter/services.dart';
 
 import 'ffi_crashes.dart' if (dart.library.js_interop) 'ffi_crashes_web.dart';

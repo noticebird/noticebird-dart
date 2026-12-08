@@ -1,4 +1,4 @@
-import 'package:flutter/material.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:noticebird_flutter/feedback.dart';
 import 'package:noticebird_flutter/noticebird_flutter.dart';
 
