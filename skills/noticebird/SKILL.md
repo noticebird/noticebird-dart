@@ -359,7 +359,10 @@ beforeBreadcrumb: (step) => step.category == 'noise'
 
 Navigation breadcrumbs come from the navigator observer (*Route context*): `Opened page`,
 `Closed dialog`, … with the action `route.push` / `route.pop` / `route.remove` /
-`route.replace`, the category `navigation` and the details `route` and `from`. State
+`route.replace`, the category `navigation` and the details `route` and `from`. The start
+records the system's memory pressure (Android's `onTrimMemory`/`onLowMemory`, iOS's memory
+warning) as `The system reported memory pressure`, action `memory_pressure`, category
+`system`, level warning, at most one a minute. State
 changes come from an observer you write (*State changes as breadcrumbs*).
 
 **Upgrading from 0.7.** `addBreadcrumb` takes the message first, and the client sets
@@ -696,7 +699,8 @@ await NoticebirdFlutter.start(
   trail alone, and `shouldCapture` sees the `NativeCrashRecord`. While crash uploads are
   off, no report is claimed, so a build that uploads still sends them.
 - **Coverage**: iOS 15+ (not OOM kills, not crash-on-launch loops); Android API 30+ for
-  native crashes, ANRs and foreground low-memory kills, JVM crashes on every level; inert
+  native crashes, ANRs and foreground low-memory kills (a foreground `SIGKILL` as
+  `ProbableLowMemoryKill`), JVM crashes on every level; inert
   on web and desktop.
 - Consumers declare "Crash Data" (App Store) and "Crash logs" (Play Data safety).
 

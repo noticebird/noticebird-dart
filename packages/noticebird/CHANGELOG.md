@@ -1,3 +1,11 @@
+## 0.10.0
+
+- A native `memoryKill` that names its signal is a probable low-memory kill
+  (`noticebird_native` 0.10.0 reports Android's foreground `SIGKILL` so): its
+  event's type is `ProbableLowMemoryKill` and its message `Probably killed
+  for memory in the foreground (SIGKILL)`, an issue of its own beside the
+  confirmed `LowMemoryKill`.
+
 ## 0.9.1
 
 Moves with `noticebird_native` 0.9.1, which builds with the iOS 27 SDK. No

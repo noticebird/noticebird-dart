@@ -11,6 +11,7 @@ import 'package:package_info_plus/package_info_plus.dart';
 import 'package:path_provider/path_provider.dart';
 
 import 'error_handlers.dart' as handlers;
+import 'memory_pressure_breadcrumbs.dart';
 
 /// Noticebird in a Flutter app, started once with [start]: the client,
 /// attached to the `Noticebird` facade so the app reports and sends
@@ -93,7 +94,11 @@ final class NoticebirdFlutter {
   ///   [nativeCrashes] (`NativeCrashCapture()` of `noticebird_native`),
   ///   and what earlier runs left queued, now, each time the app comes
   ///   back to the foreground, and when the connection returns;
-  /// - fills each feedback report's locale with the platform's.
+  /// - fills each feedback report's locale with the platform's;
+  /// - records the system's memory pressure in the trail (Android's
+  ///   `onTrimMemory` and `onLowMemory`, iOS's memory warning): a
+  ///   breadcrumb `memory_pressure`, category `system`, level warning, at
+  ///   most one a minute, since Android trims in bursts.
   ///
   /// [privacyProfile], [pii], [shouldCapture], [dependencyOf],
   /// [breadcrumbBuffer] and [beforeBreadcrumb] are the client's
@@ -271,6 +276,9 @@ final class NoticebirdFlutter {
         ? handlers.installErrorHandlers(client)
         : null;
 
+    // Memory pressure is the process's: a background engine's trail gets
+    // it too.
+    final memoryPressure = MemoryPressureBreadcrumbs(binding, client);
     AppLifecycleListener? lifecycle;
     StreamSubscription<List<ConnectivityResult>>? connectivity;
     if (!background) {
@@ -300,6 +308,7 @@ final class NoticebirdFlutter {
     void stop() {
       if (stopped) return;
       stopped = true;
+      memoryPressure.dispose();
       lifecycle?.dispose();
       unawaited(connectivity?.cancel());
       restoreHandlers?.call();
@@ -331,7 +340,8 @@ final class NoticebirdFlutter {
 
   /// Stops what [start] set up: the handlers it installed go back to the
   /// ones it found, the foreground and connection
-  /// triggers and the client's own schedule stop, and the client is
+  /// triggers, the memory-pressure breadcrumbs and the client's own
+  /// schedule stop, and the client is
   /// detached from the facade. A later [start] starts anew, with a client
   /// of its own on the same stores: do not use this [client] after it.
   /// Idempotent; a handler the host set since [start] stays.

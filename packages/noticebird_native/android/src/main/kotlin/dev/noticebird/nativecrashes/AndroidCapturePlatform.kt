@@ -81,6 +81,7 @@ internal class AndroidCapturePlatform(private val context: Context) : CapturePla
             ApplicationExitInfo.REASON_CRASH_NATIVE -> ExitReason.CRASH_NATIVE
             ApplicationExitInfo.REASON_ANR -> ExitReason.ANR
             ApplicationExitInfo.REASON_LOW_MEMORY -> ExitReason.LOW_MEMORY
+            ApplicationExitInfo.REASON_SIGNALED -> ExitReason.SIGNALED
             ApplicationExitInfo.REASON_CRASH -> ExitReason.CRASH
             else -> ExitReason.OTHER
         }
@@ -101,6 +102,7 @@ internal class AndroidCapturePlatform(private val context: Context) : CapturePla
             importance = info.importance,
             pid = info.pid,
             timestampMs = info.timestamp,
+            status = info.status,
             processStateSummary = info.processStateSummary,
             openTrace = openTrace,
         )

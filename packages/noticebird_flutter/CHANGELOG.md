@@ -1,3 +1,13 @@
+## 0.10.0
+
+- The start records the system's memory pressure in the trail:
+  `WidgetsBindingObserver.didHaveMemoryPressure` (Android's `onTrimMemory`
+  and `onLowMemory`, iOS's `didReceiveMemoryWarning`) becomes the step `The
+  system reported memory pressure`, action `memory_pressure`, category
+  `system`, level warning, through `beforeBreadcrumb` and the trail's
+  sanitization like every step. At most one a minute, since Android trims
+  in bursts; a background start records it too. `close` stops it.
+
 ## 0.9.1
 
 Moves with `noticebird_native` 0.9.1, which builds with the iOS 27 SDK. No

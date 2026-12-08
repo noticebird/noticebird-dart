@@ -30,7 +30,8 @@ The start makes the client and attaches it to the `Noticebird` facade,
 installs the global error handlers, keeps what does not
 get through in the app's support directory, and sends what waits at start,
 each time the app comes back to the foreground and when the connection
-returns. It reads the app's version and build and the platform's locale
+returns. It records the system's memory pressure in the trail (a warning
+step `memory_pressure`, at most one a minute). It reads the app's version and build and the platform's locale
 itself. It never fails on the platform and never hangs: a plugin that throws
 or does not answer within `NoticebirdFlutter.platformReadTimeout` is done
 without.

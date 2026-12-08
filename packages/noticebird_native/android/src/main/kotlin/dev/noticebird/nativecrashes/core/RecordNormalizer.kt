@@ -101,6 +101,13 @@ internal class RecordNormalizer(private val appPaths: AppPaths) {
     fun memoryKill(exit: ExitReport): NativeCrashRecord =
         exitRecord(exit, RecordKind.MEMORY_KILL, FrameAssembler(appPaths, arch = null))
 
+    /**
+     * A `REASON_SIGNALED` exit by `SIGKILL` in the foreground: a probable
+     * low-memory kill, told from a confirmed one by its `signal`.
+     */
+    fun probableMemoryKill(exit: ExitReport): NativeCrashRecord =
+        exitRecord(exit, RecordKind.MEMORY_KILL, FrameAssembler(appPaths, arch = null), signal = SignalNames.of(exit.status))
+
     /** A `REASON_CRASH` exit without a JVM record: kind and time only. */
     fun jvmCrashExit(exit: ExitReport): NativeCrashRecord =
         exitRecord(exit, RecordKind.CRASH, FrameAssembler(appPaths, arch = null))

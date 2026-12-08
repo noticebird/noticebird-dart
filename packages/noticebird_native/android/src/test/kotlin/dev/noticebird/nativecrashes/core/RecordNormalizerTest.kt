@@ -214,6 +214,20 @@ class RecordNormalizerTest {
     }
 
     @Test
+    fun `a probable low-memory kill names its signal, a confirmed one none`() {
+        val probable = normalizer.probableMemoryKill(
+            exit(ExitReason.SIGNALED, 1, importance = 100, runId = runId, status = 9),
+        )
+        assertEquals(RecordKind.MEMORY_KILL, probable.kind)
+        assertEquals(RecordSource.EXIT_INFO, probable.source)
+        assertEquals("SIGKILL", probable.signal)
+        assertEquals(true, probable.foreground)
+        assertEquals(runId, probable.runId)
+        assertNull(probable.code)
+        assertNull(normalizer.memoryKill(exit(ExitReason.LOW_MEMORY, 1)).signal)
+    }
+
+    @Test
     fun `a JVM throwable becomes class, message and symbol frames`() {
         val error = IllegalStateException("Fragment not attached").apply {
             stackTrace = arrayOf(

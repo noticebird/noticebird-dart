@@ -154,6 +154,32 @@ class CaptureCoreTest {
     }
 
     @Test
+    fun `a foreground SIGKILL is a probable low-memory kill, told from a confirmed one by its signal`() {
+        val (core, platform) = process()
+        core.started()
+        platform.exits = listOf(
+            // Reported: a SIGKILL in the foreground, and a confirmed kill.
+            exit(ExitReason.SIGNALED, now + 1, pid = 100, importance = 100, status = 9),
+            exit(ExitReason.LOW_MEMORY, now + 2, pid = 101, importance = 100),
+            // Not reported: below the foreground, another signal, no signal.
+            exit(ExitReason.SIGNALED, now + 3, pid = 125, importance = 125, status = 9),
+            exit(ExitReason.SIGNALED, now + 4, pid = 200, importance = 200, status = 9),
+            exit(ExitReason.SIGNALED, now + 5, pid = 400, importance = 400, status = 9),
+            exit(ExitReason.SIGNALED, now + 6, pid = 15, importance = 100, status = 15),
+            exit(ExitReason.SIGNALED, now + 7, pid = 6, importance = 100, status = 6),
+            exit(ExitReason.SIGNALED, now + 8, pid = 1, importance = 100),
+        )
+        val (next, _) = process(exits = platform.exits)
+        now += 10
+        next.register()
+
+        val records = next.claimAll().sortedBy { it.pid }
+        assertEquals(listOf(100, 101), records.map { it.pid })
+        assertTrue(records.all { it.kind == RecordKind.MEMORY_KILL && it.foreground == true && it.frames.isEmpty() })
+        assertEquals(listOf("SIGKILL", null), records.map { it.signal })
+    }
+
+    @Test
     fun `native crashes carry their tombstone, ANRs their main thread`() {
         val (core, _) = process()
         core.started()

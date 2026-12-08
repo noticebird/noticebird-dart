@@ -117,7 +117,11 @@ String nativeExceptionType(NativeCrashRecord record) {
     },
     NativeCrashKind.watchdogKill => 'WatchdogTermination',
     NativeCrashKind.anr => 'ApplicationNotResponding',
-    NativeCrashKind.memoryKill => 'LowMemoryKill',
+    // A kill that names its signal is a probable one (Android's foreground
+    // SIGKILL, which some vendors' low-memory killers leave instead of
+    // REASON_LOW_MEMORY): an issue of its own beside the confirmed kills.
+    NativeCrashKind.memoryKill =>
+      record.signal == null ? 'LowMemoryKill' : 'ProbableLowMemoryKill',
     NativeCrashKind.hang => 'Hang',
     NativeCrashKind.diskWriteException => 'DiskWriteException',
   };
@@ -155,7 +159,10 @@ String _message(NativeCrashRecord record, String type) {
     },
     NativeCrashKind.watchdogKill => 'Watchdog termination$shortTermination',
     NativeCrashKind.anr => 'Application not responding',
-    NativeCrashKind.memoryKill => 'Killed for memory in the foreground',
+    NativeCrashKind.memoryKill => switch (record.signal) {
+      null => 'Killed for memory in the foreground',
+      final signal => 'Probably killed for memory in the foreground ($signal)',
+    },
     NativeCrashKind.hang => switch (record.durationMs) {
       final duration? =>
         'Main thread hung for ${(duration / 1000).toStringAsFixed(1)} s',

@@ -211,11 +211,13 @@ internal fun exit(
     importance: Int = 100,
     runId: String? = null,
     trace: ByteArray? = null,
+    status: Int = 0,
 ) = ExitReport(
     reason = reason,
     importance = importance,
     pid = pid,
     timestampMs = timestampMs,
+    status = status,
     processStateSummary = runId?.toByteArray(Charsets.UTF_8),
     openTrace = trace?.let { bytes -> { ByteArrayInputStream(bytes) as InputStream } },
 )

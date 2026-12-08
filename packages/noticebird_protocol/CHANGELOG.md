@@ -1,3 +1,9 @@
+## 0.10.0
+
+Moves with `noticebird`, `noticebird_flutter` and `noticebird_native` 0.10.0.
+No change in this package: a probable low-memory kill is a `memoryKill` that
+names its `signal`, which the `native` block already carries.
+
 ## 0.9.1
 
 Moves with `noticebird_native` 0.9.1, which builds with the iOS 27 SDK. No

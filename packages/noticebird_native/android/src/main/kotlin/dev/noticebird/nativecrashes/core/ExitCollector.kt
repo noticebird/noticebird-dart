@@ -4,7 +4,7 @@ import java.io.ByteArrayOutputStream
 import java.io.InputStream
 
 /** The `ApplicationExitInfo` reasons the contract distinguishes. */
-internal enum class ExitReason { CRASH_NATIVE, ANR, LOW_MEMORY, CRASH, OTHER }
+internal enum class ExitReason { CRASH_NATIVE, ANR, LOW_MEMORY, SIGNALED, CRASH, OTHER }
 
 /**
  * One `ApplicationExitInfo`, as plain data: the boundary between the
@@ -16,6 +16,8 @@ internal class ExitReport(
     val importance: Int,
     val pid: Int,
     val timestampMs: Long,
+    /** `ApplicationExitInfo.getStatus()`: the signal of a `REASON_SIGNALED` exit. */
+    val status: Int,
     /** What the process set with `setProcessStateSummary`: our run id. */
     val processStateSummary: ByteArray?,
     /**
@@ -34,9 +36,24 @@ internal class ExitReport(
     /** Foreground or visible at death. */
     val foreground: Boolean get() = importance <= IMPORTANCE_VISIBLE
 
+    /**
+     * Killed by `SIGKILL` while in the foreground: what the low-memory
+     * killer of some vendors (Samsung among them) leaves instead of
+     * `REASON_LOW_MEMORY`. Probably a low-memory kill, not certainly: the
+     * exit names the signal, not who sent it.
+     */
+    val isProbableMemoryKill: Boolean
+        get() = reason == ExitReason.SIGNALED && status == SIGKILL && importance <= IMPORTANCE_FOREGROUND
+
     companion object {
+        /** `ActivityManager.RunningAppProcessInfo.IMPORTANCE_FOREGROUND`. */
+        const val IMPORTANCE_FOREGROUND = 100
+
         /** `ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE`. */
         const val IMPORTANCE_VISIBLE = 200
+
+        /** `OsConstants.SIGKILL`. */
+        const val SIGKILL = 9
 
         private const val RUN_ID_LENGTH = 32
     }
@@ -70,6 +87,8 @@ internal object BoundedInput {
  * - `REASON_CRASH_NATIVE` → `crash`, with the tombstone when there is one.
  * - `REASON_ANR` → `anr`, with the trace's main thread.
  * - `REASON_LOW_MEMORY` → `memoryKill`, only when foreground or visible.
+ * - `REASON_SIGNALED` with status `SIGKILL`, in the foreground →
+ *   `memoryKill` with `signal: SIGKILL`: a probable low-memory kill.
  * - `REASON_CRASH` → `crash` without frames, unless the JVM handler already
  *   wrote a record for that process — one still in the inbox, or one
  *   delivered already (`seen.json`'s `jvmCrashes`): same pid, and the same
@@ -121,6 +140,7 @@ internal object ExitCollector {
                 ?: emptyList(),
         )
         ExitReason.LOW_MEMORY -> if (report.foreground) normalizer.memoryKill(report) else null
+        ExitReason.SIGNALED -> if (report.isProbableMemoryKill) normalizer.probableMemoryKill(report) else null
         ExitReason.CRASH -> if (jvmCrashes.any { it.isSameProcessAs(report) }) null else normalizer.jvmCrashExit(report)
         ExitReason.OTHER -> null
     }

@@ -324,6 +324,19 @@ void main() {
         'Killed for memory in the foreground',
       ),
       _record(
+        kind: NativeCrashKind.memoryKill,
+        machException: null,
+        signal: 'SIGKILL',
+        code: null,
+        images: const [],
+        frames: const [],
+      ): (
+        CrashSeverity.fatal,
+        false,
+        'ProbableLowMemoryKill',
+        'Probably killed for memory in the foreground (SIGKILL)',
+      ),
+      _record(
         kind: NativeCrashKind.hang,
         machException: null,
         signal: null,

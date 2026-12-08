@@ -29,7 +29,7 @@ only records its run. A host that builds its client itself passes
 | Platform | Source |
 |---|---|
 | iOS 15+ | MetricKit crash diagnostics; hang and disk-write diagnostics with `hangs: true` / `diskWrites: true` |
-| Android 11+ (API 30) | `ApplicationExitInfo`: native crashes (tombstone frames from API 31), ANR kills, foreground low-memory kills |
+| Android 11+ (API 30) | `ApplicationExitInfo`: native crashes (tombstone frames from API 31), ANR kills, foreground low-memory kills, and a foreground `SIGKILL` as a probable one (`ProbableLowMemoryKill`) |
 | Android, every API level | Uncaught JVM exceptions, through a handler that chains to the previous one |
 | Web, desktop | Inert |
 

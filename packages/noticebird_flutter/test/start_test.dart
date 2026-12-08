@@ -1,7 +1,7 @@
 // NoticebirdFlutter.start against fake platforms and a fake HTTP client: what
 // it wires (the client on the facade, the app's version, the default stores,
-// the handlers, the breadcrumb hook, the dependency of an error, delivery
-// when the connection returns), a key that cannot work, a background start,
+// the handlers, the breadcrumb hook, memory pressure in the trail, the
+// dependency of an error, delivery when the connection returns), a key that cannot work, a background start,
 // and close.
 
 import 'dart:convert';
@@ -402,6 +402,37 @@ void main() {
       ['List opened'],
     );
     expect((report['diagnostics']! as Map)['sync'], {'pending': 2});
+  });
+
+  test('memory pressure reaches the trail an event carries, and stops at '
+      'close', () async {
+    final noticebird = await start();
+    TestWidgetsFlutterBinding.instance.handleMemoryPressure();
+    await Noticebird.captureException(StateError('boom'), _stack);
+
+    expect(envelopes().single['breadcrumbs'], [
+      {
+        'at': isA<String>(),
+        'message': 'The system reported memory pressure',
+        'action': 'memory_pressure',
+        'category': 'system',
+        'level': 'warning',
+      },
+    ]);
+
+    noticebird.close();
+    TestWidgetsFlutterBinding.instance.handleMemoryPressure();
+    expect(noticebird.client.recentBreadcrumbs, hasLength(1));
+  });
+
+  test('a background start records memory pressure too', () async {
+    final noticebird = await start(background: true);
+    TestWidgetsFlutterBinding.instance.handleMemoryPressure();
+
+    expect(
+      noticebird.client.recentBreadcrumbs.single.action,
+      'memory_pressure',
+    );
   });
 
   test('dependencyOf reaches the client the start makes', () async {

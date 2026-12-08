@@ -19,24 +19,24 @@ dependencies:
   noticebird_flutter:
     git:
       url: https://github.com/noticebird/noticebird-dart.git
-      ref: v0.9.1
+      ref: v0.10.0
       path: packages/noticebird_flutter
   noticebird_native: # only for native crashes, §11
     git:
       url: https://github.com/noticebird/noticebird-dart.git
-      ref: v0.9.1
+      ref: v0.10.0
       path: packages/noticebird_native
 
 dependency_overrides:
   noticebird:
     git:
       url: https://github.com/noticebird/noticebird-dart.git
-      ref: v0.9.1
+      ref: v0.10.0
       path: packages/noticebird
   noticebird_protocol:
     git:
       url: https://github.com/noticebird/noticebird-dart.git
-      ref: v0.9.1
+      ref: v0.10.0
       path: packages/noticebird_protocol
 ```
 
@@ -790,7 +790,7 @@ await NoticebirdFlutter.start(
 | | Captured | Not captured |
 |---|---|---|
 | iOS 15+ | MetricKit crash diagnostics (signals, Mach exceptions, uncaught Objective-C/Swift exceptions, watchdog kills `0x8badf00d`); with `hangs: true` hang diagnostics, with `diskWrites: true` disk-write exceptions | Out-of-memory (jetsam) kills; crash-on-launch loops (likely never delivered); iOS 14 and older (inert). iOS 17.2–17.5 has a reported MetricKit bug that withholds diagnostics on relaunch. |
-| Android 11+ (API 30) | Native crashes (from API 31 with the tombstone's frames), ANR kills (main thread), low-memory kills while foreground or visible | Background low-memory kills (normal lifecycle), user-requested and self exits |
+| Android 11+ (API 30) | Native crashes (from API 31 with the tombstone's frames), ANR kills (main thread), low-memory kills while foreground or visible, and a `SIGKILL` in the foreground as a probable low-memory kill (what some vendors' low-memory killers leave instead) | Background low-memory kills (normal lifecycle), other signals, user-requested and self exits |
 | Android, every API level | Uncaught JVM exceptions, through a handler that chains to whatever was installed before | Native crashes and ANRs below API 30 |
 | Web, desktop | — (the collector is inert) | |
 
@@ -806,7 +806,8 @@ is dropped even when a later release run delivers it.
   `handled: true` for hangs and disk writes (the app lived on).
 - A fixed exception type (`EXC_BAD_ACCESS/SIGBUS`, `SIGSEGV`, the exception
   class, `WatchdogTermination`, `ApplicationNotResponding`, `LowMemoryKill`,
-  `Hang`, `DiskWriteException`) and a message composed from enumerated fields;
+  `ProbableLowMemoryKill` for a foreground `SIGKILL` (its `native` block names
+  the signal; a confirmed kill names none), `Hang`, `DiskWriteException`) and a message composed from enumerated fields;
   an exception's own message goes through the sanitizer. Under
   `regulatedStrict` the message is the type.
 - The **crashed run's** app, platform, session, route and trail — not the

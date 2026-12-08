@@ -1,3 +1,15 @@
+## 0.10.0
+
+- Android: an exit `REASON_SIGNALED` with status `SIGKILL` (9) while in the
+  foreground (importance 100) is reported as a probable low-memory kill:
+  `kind: memoryKill` with `signal: SIGKILL`, which `noticebird` 0.10.0 names
+  `ProbableLowMemoryKill`. Some vendors' low-memory killers (Samsung among
+  them) leave such an exit instead of `REASON_LOW_MEMORY`, so these kills
+  went unreported. Other signals, and a `SIGKILL` below the foreground,
+  stay unreported.
+- The Android library and the example build with the Android Gradle Plugin
+  9.1.1, the least Flutter 3.50 takes.
+
 ## 0.9.1
 
 - Builds with the iOS 27 SDK (Xcode 27): the diagnostic the MetricKit
