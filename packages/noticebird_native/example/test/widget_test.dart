@@ -1,51 +1,76 @@
-import 'dart:convert';
+import 'dart:io';
 
-import 'package:noticebird/noticebird.dart';
-import 'package:noticebird_native_example/main.dart';
-import 'package:material_ui/material_ui.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:noticebird_flutter/noticebird_flutter.dart';
+import 'package:noticebird_native_example/crash_lab.dart';
+import 'package:noticebird_native_example/main.dart';
+import 'package:noticebird_native_example/main_on_screen.dart' as on_screen;
+
+import '../../../noticebird_flutter/test/support/fake_platforms.dart';
+import '../../test/support/fake_native.dart';
 
 void main() {
-  testWidgets('the lab lists delivered native reports', (tester) async {
-    await tester.pumpWidget(const CrashLabApp());
-    expect(find.text('Nothing yet.'), findsOneWidget);
+  tearDown(() => delivered.value = null);
 
-    final event = CrashEvent(
-      eventId: '6c3b9f0e-8d2a-8c41-9f5e-2b7d4a1c0e95',
-      occurredAt: DateTime.utc(2026, 9, 25, 8, 41, 17),
-      severity: CrashSeverity.fatal,
-      handled: false,
-      exception: const CrashException(
-        type: 'EXC_BAD_ACCESS/SIGSEGV',
-        sanitizedMessage: 'EXC_BAD_ACCESS (SIGSEGV) code 0x1',
-        stackTrace: nativeStackTraceMarker,
-      ),
-      app: const AppMetadata(
-        name: 'noticebird_native_example',
-        version: '1.0.0',
-        build: '1',
-        release: 'noticebird_native_example@1.0.0+1',
-      ),
-      platform: const PlatformMetadata(
-        platform: CrashPlatform.ios,
-        osVersion: '26.5.2',
-        deviceClass: 'mobile',
-      ),
-      routeTemplate: '/lab',
-      sessionId: 'run_0000000000000001',
-      nativeCrash: const NativeCrashInfo(
-        kind: NativeCrashKind.crash,
-        source: NativeReportSource.metricKit,
+  testWidgets('the lab says that reports go to the project', (tester) async {
+    await tester.pumpWidget(const MyApp());
+    expect(find.textContaining('your project in Noticebird'), findsOneWidget);
+  });
+
+  testWidgets('the lab on screen shows what the SDK would send', (
+    tester,
+  ) async {
+    final storage = Directory.systemTemp.createTempSync('noticebird-lab-');
+    addTearDown(() => storage.deleteSync(recursive: true));
+    installFakePlatforms(supportPath: storage.path);
+    FakeNative(storage).install();
+    await on_screen.main();
+    await tester.pumpAndSettle();
+    expect(find.textContaining('nothing yet'), findsOneWidget);
+
+    await Noticebird.captureException(
+      StateError('boom'),
+      StackTrace.fromString('#0 A.b (package:app/a.dart:1:1)'),
+    );
+    await tester.pumpAndSettle();
+
+    expect(find.text('StateError'), findsOneWidget);
+    await NoticebirdFlutter.resetForTesting();
+    await tester.pump(const Duration(milliseconds: 500));
+  });
+
+  testWidgets('the lab offers the native ends of a run', (tester) async {
+    final calls = <String>[];
+    const channel = MethodChannel('noticebird_native_example/lab');
+    tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(channel, (
+      call,
+    ) async {
+      calls.add(call.method);
+      return null;
+    });
+    addTearDown(
+      () => tester.binding.defaultBinaryMessenger.setMockMethodCallHandler(
+        channel,
+        null,
       ),
     );
-    delivered.value = [
-      jsonDecode(event.toCanonicalJson()) as Map<String, dynamic>,
-    ];
-    await tester.pump();
+    await tester.pumpWidget(const MyApp());
 
-    expect(find.text('EXC_BAD_ACCESS/SIGSEGV'), findsOneWidget);
-    expect(find.textContaining('crash · metricKit · 0 frames'), findsOneWidget);
-    // Two crashes through dart:ffi, two through the example's MainActivity.
-    expect(find.byType(FilledButton), findsNWidgets(4));
+    await tester.tap(find.text('Crashes'));
+    await tester.pumpAndSettle();
+    // Two crashes through dart:ffi, one through the example's MainActivity.
+    expect(find.byType(FilledButton), findsNWidgets(3));
+    await tester.tap(find.text('Uncaught JVM exception'));
+    await tester.pump(const Duration(seconds: 1));
+    await tester.pageBack();
+    await tester.pumpAndSettle();
+
+    await tester.tap(find.text('Hangs'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.textContaining('Block the main thread'));
+    await tester.pump(const Duration(seconds: 1));
+    expect(calls, ['jvmException', 'blockMainThread']);
   });
 }

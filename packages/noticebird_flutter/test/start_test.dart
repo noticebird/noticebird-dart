@@ -16,8 +16,6 @@ import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
 import 'package:noticebird_flutter/feedback.dart';
 import 'package:noticebird_flutter/noticebird_flutter.dart';
-import 'package:package_info_plus_platform_interface/package_info_platform_interface.dart';
-import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
 import 'support/fake_platforms.dart';
 
@@ -37,10 +35,7 @@ void main() {
 
   setUp(() async {
     support = await Directory.systemTemp.createTemp('noticebird_flutter_');
-    PackageInfoPlatform.instance = FakePackageInfo();
-    PathProviderPlatform.instance = FakePathProvider(support.path);
-    connectivity = FakeConnectivity();
-    ConnectivityPlatform.instance = connectivity;
+    connectivity = installFakePlatforms(supportPath: support.path);
     requests = [];
     offline = false;
     httpClient = MockClient((request) async {

@@ -9,7 +9,7 @@ A Flutter app depends on `noticebird_flutter` and starts it once:
 Future<void> main() async {
   await NoticebirdFlutter.start(
     apiUrl: CrashHttpTransport.hostedApiUrl,
-    publishableKey: const String.fromEnvironment('NOTICEBIRD_KEY'),
+    publishableKey: 'noticebird_pk_…', // your project's; it can only send
     appName: 'my_app',
   );
   runApp(const MyApp());
@@ -21,9 +21,10 @@ MaterialApp(
 );
 ```
 
-The packages are not on pub.dev: an app depends on them from this repository
-at a release's tag, as [Depend on the SDK](docs/integration.md#1-depend-on-the-sdk)
-shows.
+For native crashes and hangs that explain themselves too, follow
+[the shortest path](docs/integration.md#the-shortest-path) of the guide: the
+packages (they are not on pub.dev), one start, one line for bloc, and one command
+in the release pipeline.
 
 This workspace contains the Noticebird packages:
 

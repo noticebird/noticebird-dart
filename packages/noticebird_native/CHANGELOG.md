@@ -3,6 +3,14 @@
 Moves with `noticebird` and `noticebird_protocol` 0.11.0: crash events are of
 schema 8, which only a platform that reads it accepts.
 
+Changed default:
+
+- `NativeCrashCapture.hangs` is `true` where it was `false`: an app that takes
+  0.11.0 starts to report hangs, on both platforms. To keep them out, pass
+  `NativeCrashCapture(hangs: false)`.
+
+Changes:
+
 - The steps up to at most 500 ms before the end of a run are kept, also when
   the app is stuck: a change is written at once when the last write is 500 ms
   ago. Until now each change put the write off by 500 ms, so a steady stream of
@@ -16,8 +24,7 @@ schema 8, which only a platform that reads it accepts.
   report keeps the id 0.10.1 gave it.
 - A crash carries the last time its run is known to have lived, read from the
   run ledger.
-- Hangs are reported on both platforms, and by default: `hangs` is `true` where
-  it was `false`, and `hangs: false` turns them off. The collector watches the
+- Hangs are reported on both platforms. The collector watches the
   main thread, which runs Dart too, while the app is in the foreground. A hang of
   two seconds or more that the app recovers from is one event, at most three a
   run; a crash, a watchdog kill or an ANR says which hang its run ended in

@@ -79,7 +79,7 @@ and it changes how you use the API:
 | `noticebird_flutter` | You are a Flutter app. This is the normal case: one start wires everything. |
 | `noticebird_native` | You also want native crashes, watchdog and ANR kills (iOS MetricKit, Android `ApplicationExitInfo`). An add-on with native code; see *Native crashes*. |
 | `noticebird_bloc` | You use bloc: every state change of a bloc or a cubit as a breadcrumb, with one line. An add-on, pure Dart; see *State changes as breadcrumbs*. |
-| `noticebird_cli` | You release an app with native crashes on: `dart run noticebird_cli upload-symbols` after the build uploads its symbol files and fails when one is missing. A development dependency, no part of the app; see `docs/integration.md`, "Symbols". |
+| `noticebird_cli` | You release an app with native crashes on: `dart run noticebird_cli upload-symbols` after the build uploads its symbol files and fails when one is missing. A development dependency, no part of the app; see *Bootstrap*. |
 | `noticebird` | You are a Dart program outside Flutter: the pure-Dart client the start makes. `noticebird_flutter` re-exports it. |
 | `noticebird_protocol` | You build the wire format yourself (a tool, or a client of your own). `noticebird` re-exports it. |
 
@@ -88,30 +88,47 @@ The six are versioned together: the repository tag `v<version>` tracks them.
 ## Bootstrap
 
 Start first — before auth, DI, or any other service — so errors during the rest of
-startup are already covered.
+startup are already covered. The shortest path to a crash report that explains itself,
+native crashes and hangs included, is five steps; every other option is optional.
 
-```dart
-import 'package:noticebird_flutter/noticebird_flutter.dart';
+1. **Packages.** `noticebird_flutter`, `noticebird_native`, `noticebird_bloc` (an app
+   with bloc) and `noticebird_cli` (a dev dependency). They are not on pub.dev: take them
+   from the repository at the release's tag, with `noticebird` and `noticebird_protocol`
+   at the same tag as `dependency_overrides`. Copy the YAML from the repository's
+   `docs/integration.md`, "The shortest path".
+2. **Start, observer, navigator.**
 
-Future<void> main() async {
-  await NoticebirdFlutter.start(
-    apiUrl: CrashHttpTransport.hostedApiUrl, // the API's base; the SDK adds its routes
-    publishableKey: const String.fromEnvironment('NOTICEBIRD_KEY'),
-    appName: 'myapp',                   // version and build come from the platform
-    shouldCapture: (error) => error is! ReportedElsewhere, // optional
-    nativeCrashes: NativeCrashCapture(), // optional, noticebird_native
-  );
-  runApp(const MyApp());
-}
+   ```dart
+   Future<void> main() async {
+     await NoticebirdFlutter.start(
+       apiUrl: CrashHttpTransport.hostedApiUrl, // the API's base; the SDK adds its routes
+       publishableKey: 'noticebird_pk_…',       // the project's; no secret, it can only send
+       appName: 'my_app',                       // version and build come from the platform
+       nativeCrashes: NativeCrashCapture(),     // noticebird_native
+     );
+     Bloc.observer = NoticebirdBlocObserver();  // noticebird_bloc; before the first bloc
+     runApp(const MyApp());
+   }
 
-// The navigator that holds the app's pages: breadcrumbs, and the screen's route.
-MaterialApp(navigatorObservers: [NoticebirdNavigatorObserver(tracksRouteTemplate: true)]);
-```
+   // The navigator that holds the app's pages: breadcrumbs, and the screen's route.
+   MaterialApp(navigatorObservers: [NoticebirdNavigatorObserver(tracksRouteTemplate: true)]);
+   ```
 
-The packages are not on pub.dev: the app depends on `noticebird_flutter` (and
-`noticebird_native` and `noticebird_bloc`) from the repository at the release's tag, with `noticebird` and
-`noticebird_protocol` at the same tag as `dependency_overrides` — the YAML is in the
-repository's `docs/integration.md`, §1 "Depend on the SDK".
+   Without bloc: *Another library* under *State changes as breadcrumbs*.
+3. **Symbols**, in the pipeline that builds the release, after `flutter build`, in the
+   app's folder: `dart run noticebird_cli upload-symbols`, with the project's upload key
+   (`noticebird_sk_…`, a secret of the pipeline, never in the app) in
+   `NOTICEBIRD_UPLOAD_KEY`. Without them a native crash names no functions.
+4. **Stores**: tell the user to declare "Crash Data" (App Store) and "Crash logs" (Play
+   Data safety). You cannot do this for them.
+5. **Check**: `dart run noticebird_cli upload-symbols --dry-run` after a release build
+   needs no key and fails when a symbol file is missing. A crash itself is checked on a
+   device in a profile or release build, by a person; a debug build delivers no native
+   crash. *Native crashes* says what to expect of each platform.
+
+A key from `String.fromEnvironment` needs its `--dart-define` on **every** build command,
+CI's too; a build without it sends nothing. Use it only when builds go to more than one
+project.
 
 The start makes the client and attaches it to the `Noticebird` facade, installs
 `FlutterError.onError` and `PlatformDispatcher.onError` (each chained to the one it
@@ -616,14 +633,10 @@ another library, write a few lines in the observer it has.
 
 ### bloc
 
-```dart
-import 'package:noticebird_bloc/noticebird_bloc.dart';
+`Bloc.observer = NoticebirdBlocObserver()` goes after the start and before the first
+bloc is made: a bloc keeps the observer it found then.
 
-// Once, after the start and before the first bloc is made.
-Bloc.observer = NoticebirdBlocObserver();
-```
-
-Every change of a bloc or a cubit is then one step: `CartBloc changed`, with
+Every change of a bloc or a cubit is one step: `CartBloc changed`, with
 the action `bloc.CartBloc`, the category `bloc` and as its details the types
 of the `event` (a bloc's only) and the new `state`. It never holds the text
 of an event or a state. What the app adds, it chooses:
@@ -728,7 +741,12 @@ await NoticebirdFlutter.start(
   `native.mainThreadHang` (`startedAt`, `durationMs`), or, without a report of the system,
   the hang becomes the event (iOS: a day after the next start). The system's own report
   goes first, with the better stack: the watch has Java/Kotlin frames only on Android and
-  no stack on iOS.
+  no stack on iOS, where stopping the main thread to read it could hang the app for good.
+- **iOS reports late**: after a next launch, within a minute or with MetricKit's daily
+  delivery, so a day or more later. Do not take a missing report on iOS for a fault
+  before that day is over.
+- **iOS 15 and 16 give no process id**: the run is found by time and build, so with
+  several runs a day the route and trail can be another run's.
 - **The event is the crashed run's**: its app, platform, session, route and trail from the
   run ledger, never the current run's. Unmatched build → dropped. Debug-build runs →
   dropped unless `includeDebugBuilds`. A report whose process id no known run has goes
@@ -827,5 +845,7 @@ Native capture: implement `NativeCrashCollector` with a fake that emits
 | Feedback is `FeedbackRejected(noStore)` offline | No feedback store: on the web, under `regulatedStrict` or in a `background` start without one of your own. |
 | Feedback is `FeedbackRejected(strictProject)` | The project is `regulatedStrict` and the client's config is not: configure the same profile. |
 | Native crashes never arrive | No `nativeCrashes` at the UI start (or a client built without the start that never calls `reportNativeCrashes()`), crash uploads are off, it is a debug build without `includeDebugBuilds`, or the crash was on iOS 14 / below Android API 30 (JVM crashes excepted). |
+| A native crash on iOS is not there yet | MetricKit delivers after a next launch, sometimes only with its daily delivery. |
+| A native crash shows files and offsets, no functions | The build's symbols were not uploaded: `dart run noticebird_cli upload-symbols` in the pipeline that built it. |
 | A native crash arrives with no `diagnostics` | `nativeCrashDiagnostics` is off (the default) or was off in the run that crashed, the profile is `regulatedStrict`, there is no `feedbackContextDiagnostics` or it threw, or the run recorded no step before its last 500 ms or is not known. |
 | A native crash arrives with no trail | Under `regulatedStrict` none is persisted; otherwise the run recorded no step before its last 500 ms, died before Dart started, or is no longer among the last five runs the device keeps. |

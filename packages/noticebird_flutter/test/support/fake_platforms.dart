@@ -6,6 +6,16 @@ import 'package:package_info_plus_platform_interface/package_info_platform_inter
 import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 import 'package:plugin_platform_interface/plugin_platform_interface.dart';
 
+/// Answers for the platform of an app whose support directory is
+/// [supportPath], and returns its connection.
+FakeConnectivity installFakePlatforms({required String supportPath}) {
+  PackageInfoPlatform.instance = FakePackageInfo();
+  PathProviderPlatform.instance = FakePathProvider(supportPath);
+  final connectivity = FakeConnectivity();
+  ConnectivityPlatform.instance = connectivity;
+  return connectivity;
+}
+
 /// The installed build, as the platform reports it; [never] for one that
 /// does not answer.
 final class FakePackageInfo extends PackageInfoPlatform

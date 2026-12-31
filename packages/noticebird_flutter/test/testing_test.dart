@@ -4,13 +4,10 @@
 
 import 'dart:io';
 
-import 'package:connectivity_plus_platform_interface/connectivity_plus_platform_interface.dart';
 import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:noticebird_flutter/noticebird_flutter.dart';
 import 'package:noticebird_flutter/testing.dart';
-import 'package:package_info_plus_platform_interface/package_info_platform_interface.dart';
-import 'package:path_provider_platform_interface/path_provider_platform_interface.dart';
 
 import 'support/fake_platforms.dart';
 
@@ -42,9 +39,7 @@ void main() {
 
     setUp(() async {
       support = await Directory.systemTemp.createTemp('noticebird_reset');
-      PackageInfoPlatform.instance = FakePackageInfo();
-      PathProviderPlatform.instance = FakePathProvider(support.path);
-      ConnectivityPlatform.instance = FakeConnectivity();
+      installFakePlatforms(supportPath: support.path);
     });
 
     tearDown(() async {

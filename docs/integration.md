@@ -1,18 +1,18 @@
 # Integrating Noticebird
 
-This guide covers a full consumer integration of a Flutter app. For the
-shortest possible wiring, see the `noticebird_flutter` README; for a runnable
-app, see `packages/noticebird_flutter/example`.
+This guide is for a Flutter app. The shortest path comes first: from nothing to
+a crash report that explains itself. The numbered sections after it say how each
+part works and what you can change; you need none of them to start.
 
-## 1. Depend on the SDK
+## The shortest path
 
-A Flutter app depends on `noticebird_flutter`; the client (`noticebird`) and
-the protocol package come with it, and it re-exports both.
+Follow these steps, and a crash on iOS or Android, a native one or a hang
+included, arrives with the page the user was on, the last steps, the last state
+of the blocs, how the app ended, and, where the platform gives a stack, the
+functions it ended in. What a platform cannot give is in §11, "What a platform
+cannot tell".
 
-The packages are not on pub.dev: an app takes them from the repository, at the
-release's tag. A git package's own dependencies are resolved from pub.dev, so
-the app also names `noticebird` and `noticebird_protocol` at the same tag, as
-`dependency_overrides`:
+### Add the packages
 
 ```yaml
 dependencies:
@@ -21,16 +21,23 @@ dependencies:
       url: https://github.com/noticebird/noticebird-dart.git
       ref: v0.11.0
       path: packages/noticebird_flutter
-  noticebird_native: # only for native crashes, §11
+  noticebird_native:
     git:
       url: https://github.com/noticebird/noticebird-dart.git
       ref: v0.11.0
       path: packages/noticebird_native
-  noticebird_bloc: # only for an app that uses bloc, §3
+  noticebird_bloc: # only for an app that uses bloc
     git:
       url: https://github.com/noticebird/noticebird-dart.git
       ref: v0.11.0
       path: packages/noticebird_bloc
+
+dev_dependencies:
+  noticebird_cli:
+    git:
+      url: https://github.com/noticebird/noticebird-dart.git
+      ref: v0.11.0
+      path: packages/noticebird_cli
 
 dependency_overrides:
   noticebird:
@@ -45,37 +52,118 @@ dependency_overrides:
       path: packages/noticebird_protocol
 ```
 
-Move every `ref` together: the six packages are released as one version.
+Without bloc, leave out `noticebird_bloc` here and its import and line below. For
+Riverpod and `ChangeNotifier` a few lines of your own do the same (§3).
 
-Native crash capture is a separate add-on package, `noticebird_native`
-(§11); a consumer that does not add it carries no native code. The
-breadcrumbs of an app's blocs and cubits are one too, `noticebird_bloc` (§3),
-the only package that depends on `bloc`. The symbols of a release are uploaded
-with `noticebird_cli` (§11), which is no part of the app. A program outside
-Flutter uses the pure-Dart client `noticebird` on its own (§12).
-
-## 2. Start
-
-Start Noticebird first, before auth, DI or any other service, so errors
-during the rest of startup are already covered:
+### Start it
 
 ```dart
+import 'package:bloc/bloc.dart';
+import 'package:noticebird_bloc/noticebird_bloc.dart';
 import 'package:noticebird_flutter/noticebird_flutter.dart';
+import 'package:noticebird_native/noticebird_native.dart';
 
 Future<void> main() async {
   await NoticebirdFlutter.start(
     apiUrl: CrashHttpTransport.hostedApiUrl,
-    publishableKey: const String.fromEnvironment('NOTICEBIRD_KEY'),
+    publishableKey: 'noticebird_pk_example00000000000000000', // your project's
     appName: 'my_app',
+    nativeCrashes: NativeCrashCapture(),
   );
+  Bloc.observer = NoticebirdBlocObserver(); // before the first bloc is made
   runApp(const MyApp());
 }
-
-// The app's navigator: navigation breadcrumbs and the screen's route (§3).
-MaterialApp(
-  navigatorObservers: [NoticebirdNavigatorObserver(tracksRouteTemplate: true)],
-);
 ```
+
+This goes beside the Flutter import `main.dart` has; an app with `flutter_bloc`
+imports that instead of `bloc`. The publishable key is in the settings of your
+project in Noticebird. It is no secret: it can only send.
+
+Then add the observer to your `MaterialApp`, or to the `observers` of your
+router:
+
+```dart
+navigatorObservers: [
+  NoticebirdNavigatorObserver(tracksRouteTemplate: true),
+],
+```
+
+A page is known by the name of its route, so name routes, and by their pattern
+(`/lists/:listId`). With a router, see `describe` in §3.
+
+### Upload the symbols of each release
+
+Without its symbols, a native crash names files and offsets, and no functions.
+After the build of a release, in the pipeline that made it and in the folder of
+the app, run one command:
+
+```yaml
+- run: flutter build appbundle # or: flutter build ipa
+- run: dart run noticebird_cli upload-symbols
+  env:
+    NOTICEBIRD_UPLOAD_KEY: ${{ secrets.NOTICEBIRD_UPLOAD_KEY }}
+```
+
+The upload key (`noticebird_sk_…`) is made in the settings of the project too.
+This one is a secret: never put it in the app. The command fails when a symbol
+file is missing, and says which one and what to do; §11, "Symbols", has the
+build settings it may ask for.
+
+### Declare it in the stores
+
+Crash reports are personal data: fill in the two forms of §11, "What you must
+declare".
+
+### Check that it works
+
+- **The symbols**: after a release build on your own machine, this needs no key
+  and sends nothing. It names every file it would upload, and fails when one is
+  missing.
+
+  `dart run noticebird_cli upload-symbols --dry-run`
+
+- **The reports**: `packages/noticebird_native/example` is a crash lab, and its
+  `main.dart` is the code above. Put your project's key in it, run it with
+  `flutter run --release` on a device, tap a crash, and start it again. On
+  Android the report is there at once. On iOS give it a minute; it can take a
+  day (§11, "What a platform cannot tell").
+
+In your own app, use a release or a profile build too: a debug build reports
+Dart errors, but no native crash and no hang.
+
+That is all. What you can add, each on its own: details of a bloc's state (§3),
+errors you catch yourself (§4), the user (§5), feedback (§6), and the app's own
+state with a crash (§11). `packages/noticebird_flutter/example` is a runnable app
+with most of them.
+
+## 1. Depend on the SDK
+
+The block under [Add the packages](#add-the-packages) is complete; leave out
+what you do not use.
+
+- `noticebird_flutter` is what a Flutter app depends on. The client
+  (`noticebird`) and the protocol package come with it, and it re-exports both.
+- `noticebird_native` is the add-on for native crashes and hangs (§11). An app
+  without it carries no native code of Noticebird.
+- `noticebird_bloc` is the add-on for the state changes of blocs and cubits
+  (§3), and the only package that depends on `bloc`.
+- `noticebird_cli` uploads the symbols of a release (§11). It is a development
+  dependency and no part of the app.
+
+The packages are not on pub.dev: an app takes them from the repository, at the
+release's tag. A git package's own dependencies are resolved from pub.dev, so
+the app also names `noticebird` and `noticebird_protocol`, as
+`dependency_overrides`. Move every `ref` together: the six packages are released
+as one version.
+
+A program outside Flutter uses the pure-Dart client `noticebird` on its own
+(§12).
+
+## 2. Start
+
+Start Noticebird first, before auth, DI or any other service, so errors
+during the rest of startup are already covered. The call is
+[on the shortest path](#start-it); only `appName` is required.
 
 The start:
 
@@ -126,6 +214,10 @@ for (final failure in noticebird.platformReadFailures) {
 - `publishableKey` must be a publishable key, `<prefix>_pk_<token>`
   (Noticebird issues `noticebird_pk_…` keys); anything else, a secret
   `…_sk_…` key included, is refused.
+- An app that sends its builds to more than one project gives the key per
+  build: `publishableKey: const String.fromEnvironment('NOTICEBIRD_KEY')`. Every
+  build command then needs `--dart-define=NOTICEBIRD_KEY=noticebird_pk_…`, those
+  in your pipeline too.
 - Without both an `apiUrl` and a `publishableKey` — either absent or empty,
   as from a missing `--dart-define`, or one that cannot work — the start
   makes a client that uploads nothing and sends no feedback; a debug build
@@ -200,14 +292,10 @@ another library, write a few lines in the observer it has.
 
 #### bloc
 
-```dart
-import 'package:noticebird_bloc/noticebird_bloc.dart';
+`Bloc.observer = NoticebirdBlocObserver()` goes after the start and before the
+first bloc is made: a bloc keeps the observer it found then.
 
-// Once, after the start and before the first bloc is made.
-Bloc.observer = NoticebirdBlocObserver();
-```
-
-Every change of a bloc or a cubit is then one step: `CartBloc changed`, with
+Every change of a bloc or a cubit is one step: `CartBloc changed`, with
 the action `bloc.CartBloc`, the category `bloc` and as its details the types
 of the `event` (a bloc's only) and the new `state`. It never holds the text
 of an event or a state. What the app adds, it chooses:
@@ -269,13 +357,8 @@ An error a bloc or a notifier catches is reported where it is caught, with
 
 ### Navigation
 
-```dart
-MaterialApp(
-  navigatorObservers: [NoticebirdNavigatorObserver(tracksRouteTemplate: true)],
-);
-```
-
-Each navigator needs its own observer (a router's `observers`). With
+Each navigator needs its own `NoticebirdNavigatorObserver`: in the
+`navigatorObservers` of a `MaterialApp`, or in a router's `observers`. With
 `tracksRouteTemplate: true` the observer also keeps the client's route
 template (`setRouteTemplate`) on the topmost page of its navigator (a
 `PageRoute`, past dialogs and sheets; a page whose name is no template leaves
@@ -796,17 +879,11 @@ low-memory kill — never reaches a Dart handler. The operating system keeps a
 report of it; `noticebird_native` reads that report on a later launch and
 the client delivers it as a crash event with a `native` block.
 
-### Opt in: one argument
+### Turn it on
 
-Add `noticebird_native` beside `noticebird_flutter`, at the same tag (§1).
-
-```dart
-await NoticebirdFlutter.start(
-  // …
-  nativeCrashes: NativeCrashCapture(), // hangs: true, diskWrites: false,
-                                       // includeDebugBuilds: false
-);
-```
+Add `noticebird_native` (§1) and pass `nativeCrashes: NativeCrashCapture()` to
+the start. It takes three options: `hangs` (on), `diskWrites` (off, iOS only) and
+`includeDebugBuilds` (off).
 
 - The start delivers the reports of earlier runs: it runs in the engine that
   shows the UI. A `background: true` start only records its run, since a
@@ -846,20 +923,15 @@ seconds is a hang.
   warning. The watch reports at most three a run.
 - **The app is ended in the hang** (a watchdog kill, an ANR, a crash, the user
   who swipes it away): the crash event of that run says when the hang began and
-  how long it had lasted (`mainThreadHang`). When the system reports nothing, the
-  hang itself becomes the event: at the next start on Android; on iOS a day after
+  how long it had lasted (`mainThreadHang`). Its stack is of the moment the system
+  took it, late in the hang. When the system reports nothing, the hang itself
+  becomes the event: at the next start on Android; on iOS a day after
   the next start, since MetricKit may still deliver, or sooner when the app was
   started four times since.
 - **One hang, one event.** Where the system reports the same hang, its report
   goes first, since its stack says more: on Android an ANR, on iOS MetricKit's
   hang diagnostic. A hang the app recovered from therefore waits on iOS too, for
   the same day after the next start.
-- **The stack.** An ANR's holds the native frames too, Dart's among them. The
-  watch's own on Android holds the Java and Kotlin frames only: a hang in Dart
-  shows the frames that called the engine. On iOS the watch takes no stack: it
-  would have to stop the main thread to walk it, and a thread stopped while it
-  holds a lock the walk needs leaves the app hanging for good. There the stack
-  comes from MetricKit, and a hang only the watch saw has none.
 - **The steps before it** are in the trail, up to at most 500 ms before the main
   thread stopped answering. The route and the trail are the run's last ones: of a
   hang the app recovered from, they may be from after it.
@@ -893,10 +965,8 @@ reported either way, then without `mainThreadHang`.
   included. At most 50 steps and 10 KiB: the last two steps of each of the ten
   actions seen last come first, then the newest steps, so one state holder that
   keeps emitting never pushes out the last state of the others.
-- **When it happened**: on Android the time of the crash. MetricKit (iOS)
-  dates a report by the start of the period it covers, which can lie before
-  the crash and before the run itself: such an event says
-  `occurredAtEstimated`. `lastAliveAt` is the last moment the run is known to
+- **When it happened**: on Android the time of the crash, on iOS an estimate
+  (below). `lastAliveAt` is the last moment the run is known to
   have lived: the last sign of the hang watch, every five seconds in the
   foreground, or when the SDK last wrote down its state (at a step, a change of
   route or a change between foreground and background), or its start. An app
@@ -923,6 +993,26 @@ the first to go, ≤ 30 days, deleted once delivered) and a run ledger (≤ 5 ru
 app-private storage excluded from backups; under `regulatedStrict` no trail and
 no diagnostics are persisted. When the host stops starting native capture (the argument is
 removed), the native side purges both after three launches without it.
+
+### What a platform cannot tell
+
+- **iOS reports late.** MetricKit hands a report over after a next launch of the
+  app: often within a minute, sometimes only with its daily delivery. A report
+  can arrive a day or more after the crash, and not at all when the user never
+  opens the app again.
+- **iOS gives no exact time.** MetricKit dates a report by the start of the period
+  it covers, which can lie before the crash and before the run itself. Such an
+  event says `occurredAtEstimated`; read `lastAliveAt` beside it.
+- **iOS 15 and 16 do not say which process a report is of.** The run is then the
+  one that was going at the report's time, or else the latest of the same build.
+  With several runs a day, the route and the trail can be another run's.
+- **On iOS a hang only the watch saw has no stack.** The watch would have to stop
+  the main thread to walk its stack, and a thread stopped while it holds a lock
+  the walk needs leaves the app hanging for good. MetricKit's own reports have
+  one.
+- **On Android the watch sees Java and Kotlin frames only.** A hang in Dart shows
+  the frames that called the engine. An ANR's stack, which the system takes, holds
+  the native frames too, Dart's among them.
 
 ### The app's own state with a crash
 
@@ -990,31 +1080,14 @@ of an iOS app, the unstripped libraries of an Android one, R8's mapping, and
 those of Flutter's own engine. They exist only where the build ran, so upload
 them there, for every build you release.
 
-Add the command next to the other packages of §1, for development only:
-
-```yaml
-dev_dependencies:
-  noticebird_cli:
-    git:
-      url: https://github.com/noticebird/noticebird-dart.git
-      ref: v0.11.0
-      path: packages/noticebird_cli
-```
-
-After the build, in the folder of the app, run it with the project's
-**upload key** (`noticebird_sk_…`, made in the project's settings; not the
-key the app sends with) in the environment:
-
-```yaml
-- run: flutter build appbundle
-- run: dart run noticebird_cli upload-symbols --platform android
-  env:
-    NOTICEBIRD_UPLOAD_KEY: ${{ secrets.NOTICEBIRD_UPLOAD_KEY }}
-```
+[One command](#upload-the-symbols-of-each-release) does that, after the build and
+in the folder of the app, with the project's upload key in
+`NOTICEBIRD_UPLOAD_KEY`. The key the app sends with is refused.
 
 It reads every binary out of the app as it is shipped, finds the symbols of
 each by debug id, waits until Noticebird has checked them, and exits with an
-error when one is missing. `--dry-run` shows what it would do, without a key.
+error when one is missing. Without options it takes each platform that has a
+build there.
 
 A Flutter app's own settings are enough for most builds. Check these:
 
@@ -1040,16 +1113,15 @@ A framework or library whose maker ships no symbols is accepted by name with
 
 The collector is an interface, `NativeCrashCollector`: inject a fake that
 returns `NativeCrashBatch`es into a client of your own and assert the events
-your transport receives. `packages/noticebird_native/example` is a native
-crash lab with deliberate crashes for device and emulator smokes.
+your transport receives. For a device, there is the crash lab of
+[the shortest path](#check-that-it-works).
 
 ## 12. The client without the start
 
 `noticebird` is the pure-Dart client the start makes. A program outside
-Flutter, or a host that owns every part of the wiring, builds it itself:
-
-It depends on `noticebird` and `noticebird_protocol` from the repository, at
-the release's tag (§1, without `noticebird_flutter`).
+Flutter, or a host that owns every part of the wiring, builds it itself. It
+depends on `noticebird` from the repository, at the release's tag, with
+`noticebird_protocol` at the same tag as a dependency override (§1):
 
 ```dart
 final transport = CrashHttpTransport(

@@ -6,7 +6,8 @@ Flutter's engine included. It fails when one is missing.
 
 It is pure Dart and no part of the app: a development dependency, from the
 repository at the release's tag, as
-[Symbols](../../docs/integration.md#symbols) in the integration guide shows.
+[the shortest path](../../docs/integration.md#the-shortest-path) in the
+integration guide shows.
 
 ```sh
 flutter build ipa            # or: flutter build appbundle

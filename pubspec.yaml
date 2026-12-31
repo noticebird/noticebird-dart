@@ -14,3 +14,8 @@ workspace:
   - packages/noticebird_flutter/example
   - packages/noticebird_native
   - packages/noticebird_native/example
+
+# For a test cache: the function a test names each repository file with that it
+# reads from outside its own package, so a change of that file runs it again.
+test_selection:
+  declarations: [repositoryFile]

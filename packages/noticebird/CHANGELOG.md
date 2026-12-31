@@ -45,6 +45,8 @@ before 0.11.0 is meant for release use.
   trail is no longer made anew for every breadcrumb.
 - Breaking for a host that checks diagnostics itself: `FeedbackDiagnostics` is
   `DiagnosticGroups` (see `noticebird_protocol` 0.11.0).
+- Breaking for a host with a `switch` over `NativeReportSource`: it needs a case
+  for `hangWatch`, the SDK's own watch of the main thread.
 - `BreadcrumbNames.typeName` gives a name the client's redaction leaves
   alone: a type that ends in a credential word gets a `_` (`RefreshToken` →
   `RefreshToken_`) and a run of ten or more digits is cut to nine. Until now

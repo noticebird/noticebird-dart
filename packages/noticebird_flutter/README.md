@@ -5,7 +5,8 @@ offline delivery and user feedback, started with one call.
 
 The packages are not on pub.dev: depend on them from the repository at the
 release's tag, as [Depend on the SDK](../../docs/integration.md#1-depend-on-the-sdk)
-shows.
+shows. An app that wants native crashes too follows
+[the shortest path](../../docs/integration.md#the-shortest-path) there.
 
 ## The whole integration
 
@@ -15,7 +16,7 @@ import 'package:noticebird_flutter/noticebird_flutter.dart';
 Future<void> main() async {
   await NoticebirdFlutter.start(
     apiUrl: CrashHttpTransport.hostedApiUrl,
-    publishableKey: const String.fromEnvironment('NOTICEBIRD_KEY'),
+    publishableKey: 'noticebird_pk_…', // your project's; it can only send
     appName: 'my_app',
   );
   runApp(const MyApp());

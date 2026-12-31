@@ -7,10 +7,10 @@ uncaught Objective-C and JVM exceptions, watchdog and ANR kills, foreground
 low-memory kills — delivered to the Noticebird platform as ordinary
 events on the next launch.
 
-Add it beside `noticebird_flutter`, from the repository at the same tag (the
-packages are not on pub.dev; see
-[Depend on the SDK](../../docs/integration.md#1-depend-on-the-sdk)), and pass
-it to the start:
+Add it beside `noticebird_flutter`, from the repository at the same tag, and pass
+it to the start. [The shortest path](../../docs/integration.md#the-shortest-path)
+has the dependencies, and the upload of the symbols without which a native crash
+names no functions.
 
 ```dart
 await NoticebirdFlutter.start(
@@ -50,5 +50,5 @@ Declare **Crash Data** in the App Store privacy details and **Crash logs** in
 Google Play's Data safety form. The iOS plugin ships a privacy manifest and
 uses no required-reason API. It supports Swift Package Manager and CocoaPods.
 
-Full guide: [`docs/integration.md`](../../docs/integration.md) §11. A crash
-lab for device smokes: [`example/`](example).
+Full guide: [`docs/integration.md`](../../docs/integration.md) §11, with what a
+platform cannot tell. A crash lab for device smokes: [`example/`](example).

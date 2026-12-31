@@ -22,7 +22,7 @@ import 'memory_pressure_breadcrumbs.dart';
 /// Future<void> main() async {
 ///   await NoticebirdFlutter.start(
 ///     apiUrl: CrashHttpTransport.hostedApiUrl,
-///     publishableKey: const String.fromEnvironment('NOTICEBIRD_KEY'),
+///     publishableKey: 'noticebird_pk_…',
 ///     appName: 'my_app',
 ///   );
 ///   runApp(const MyApp());

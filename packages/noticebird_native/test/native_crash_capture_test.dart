@@ -14,6 +14,8 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 
+import 'support/fake_native.dart';
+
 const _methods = MethodChannel('test/noticebird_native');
 const _arrivals = EventChannel('test/noticebird_native/arrivals');
 
@@ -57,71 +59,6 @@ Map<String, Object?> _nativeRecord(
   'appBuild': '130',
 };
 
-/// The native side, as far as the channel shows it.
-final class _FakeNative {
-  _FakeNative(this.directory);
-
-  final Directory directory;
-  final calls = <MethodCall>[];
-  final inbox = <Map<String, Object?>>[];
-  final settled = <(String, bool)>[];
-  Object? claimReply;
-  bool failStart = false;
-  bool throwOnClaim = false;
-  MockStreamHandlerEventSink? arrivalSink;
-
-  Future<Object?> handle(MethodCall call) async {
-    calls.add(call);
-    final arguments = (call.arguments as Map?)?.cast<String, Object?>();
-    switch (call.method) {
-      case 'start':
-        if (failStart) throw PlatformException(code: 'boom');
-        // Native code records the run at registration, before any start.
-        writeRun('a' * 32, 1790330400000);
-        return {'runId': 'a' * 32, 'directory': directory.path};
-      case 'claim':
-        if (throwOnClaim) throw PlatformException(code: 'boom');
-        if (claimReply != null) return claimReply;
-        final max = arguments!['max']! as int;
-        final claimed = inbox.take(max).toList();
-        inbox.removeRange(0, claimed.length);
-        return claimed;
-      case 'settle':
-        settled.add((
-          arguments!['recordId']! as String,
-          arguments['delivered']! as bool,
-        ));
-        return null;
-    }
-    return null;
-  }
-
-  void writeRun(
-    String runId,
-    int startedAtMs, {
-    List<Map<String, Object?>> engines = const [],
-  }) {
-    final dir = Directory('${directory.path}/runs/$runId')
-      ..createSync(recursive: true);
-    File('${dir.path}/run.json').writeAsStringSync(
-      jsonEncode({
-        'version': 1,
-        'runId': runId,
-        'pid': 411,
-        'startedAtMs': startedAtMs,
-        'appVersion': '1.3.0',
-        'appBuild': '130',
-        'debugBuild': false,
-      }),
-    );
-    for (final (index, engine) in engines.indexed) {
-      File(
-        '${dir.path}/engine-$index.json',
-      ).writeAsStringSync(jsonEncode(engine));
-    }
-  }
-}
-
 final class _RecordingTransport implements CrashTransport {
   final events = <Map<String, dynamic>>[];
 
@@ -136,7 +73,7 @@ void main() {
   final messenger =
       TestDefaultBinaryMessengerBinding.instance.defaultBinaryMessenger;
   late Directory root;
-  late _FakeNative native;
+  late FakeNative native;
 
   NativeRunInfo run({
     CrashPrivacyProfile profile = CrashPrivacyProfile.privacyDefault,
@@ -169,22 +106,10 @@ void main() {
 
   setUp(() {
     root = Directory.systemTemp.createTempSync('crash-native-capture-');
-    native = _FakeNative(root);
-    messenger.setMockMethodCallHandler(_methods, native.handle);
-    messenger.setMockStreamHandler(
-      _arrivals,
-      MockStreamHandler.inline(
-        onListen: (arguments, sink) => native.arrivalSink = sink,
-        onCancel: (arguments) => native.arrivalSink = null,
-      ),
-    );
+    native = FakeNative(root)..install(_methods, _arrivals);
   });
 
-  tearDown(() {
-    messenger.setMockMethodCallHandler(_methods, null);
-    messenger.setMockStreamHandler(_arrivals, null);
-    root.deleteSync(recursive: true);
-  });
+  tearDown(() => root.deleteSync(recursive: true));
 
   test('the capture an app makes speaks on the native contract\'s '
       'channels', () async {
@@ -503,11 +428,8 @@ void main() {
     }
 
     // The next start: this run is an earlier one now.
-    Directory(
-      '${root.path}/runs/${'a' * 32}',
-    ).renameSync('${root.path}/runs/${'b' * 32}');
     native
-      ..writeRun('b' * 32, 1790323200000)
+      ..endCurrentRunAs('b' * 32, startedAtMs: 1790323200000)
       ..inbox.add(_nativeRecord('5'));
     final transport = _RecordingTransport();
     await client(transport).reportNativeCrashes();
