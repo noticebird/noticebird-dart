@@ -241,6 +241,20 @@ void main() {
       );
     });
 
+    test('a frame without a line does not count either', () async {
+      expect(
+        await outcomes([
+          (StateError('a'), '#0 Sync.run (package:app/sync.dart:30:3)'),
+          (
+            StateError('b'),
+            '#0 Sync.push (package:app/sync.dart)\n'
+                '#1 Sync.run (package:app/sync.dart:30:3)',
+          ),
+        ]),
+        [CaptureOutcome.sent, CaptureOutcome.deduplicated],
+      );
+    });
+
     test('closures take no place among the top 8', () async {
       String stack(String eighth) => [
         for (var i = 0; i < 7; i++) ...[

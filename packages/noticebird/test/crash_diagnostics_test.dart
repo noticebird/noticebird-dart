@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 
 import 'package:noticebird/feedback.dart';
@@ -238,6 +239,131 @@ void main() {
     );
   });
 
+  group('what the callback leaves behind', () {
+    /// Runs [body] as an app does whose zone reports what nothing caught, and
+    /// answers what that zone got.
+    Future<List<Object>> inApp(
+      NoticebirdClient Function() reporter,
+      Future<void> Function(NoticebirdClient reporter) body,
+    ) async {
+      final uncaught = <Object>[];
+      late NoticebirdClient made;
+      await runZonedGuarded(
+        () async {
+          await body(made = reporter());
+          await pumpEventQueue();
+        },
+        (error, stackTrace) {
+          uncaught.add(error);
+          made.captureException(error, stackTrace);
+        },
+      );
+      return uncaught;
+    }
+
+    NoticebirdClient live(Map<String, Map<String, Object?>> Function() groups) {
+      return client(groups: groups)..startLiveDebugSession(
+        sessionId: 'live',
+        expiresAt: now.add(const Duration(minutes: 5)),
+      );
+    }
+
+    // A string is an error no Expando can know again.
+    for (final left in [StateError('left behind'), 'left behind']) {
+      test('is reported once, without groups, when it fails as a '
+          '${left.runtimeType}', () async {
+        var asked = 0;
+        final uncaught = await inApp(
+          () => live(() {
+            // Bounded, so a loop fails the test and does not hang it.
+            if (++asked < 5) Future<void>.error(left, stack);
+            return {
+              'sync': {'pending': 1},
+            };
+          }),
+          (reporter) => reporter.captureException(ArgumentError('a'), stack),
+        );
+        expect(asked, 1);
+        expect(uncaught, isEmpty);
+        expect(
+          [
+            for (final event in transport.events)
+              (
+                (event['exception']! as Map)['type'],
+                event.containsKey('diagnostics'),
+              ),
+          ],
+          unorderedEquals([
+            ('ArgumentError', true),
+            ('${left.runtimeType}', false),
+          ]),
+        );
+      });
+    }
+
+    test('is the app\'s own when no event of this client carries '
+        'groups', () async {
+      for (final (crashDiagnostics, sends) in [(false, true), (true, false)]) {
+        final uncaught = await inApp(
+          () => client(
+            groups: () {
+              Future<void>.error('left behind', stack);
+              return const {};
+            },
+            crashDiagnostics: crashDiagnostics,
+            sends: sends,
+          ),
+          (reporter) async => reporter.feedbackMoment(),
+        );
+        expect(uncaught, ['left behind']);
+      }
+    });
+
+    test('goes without groups when it reports an error itself, '
+        'later', () async {
+      var asked = 0;
+      await inApp(() {
+        late final NoticebirdClient reporter;
+        return reporter = live(() {
+          if (++asked < 5) {
+            Future<void>.delayed(Duration.zero, () {
+              reporter.captureException(StateError('later'), stack);
+            });
+          }
+          return {
+            'sync': {'pending': 1},
+          };
+        });
+      }, (reporter) => reporter.captureException(ArgumentError('a'), stack));
+      expect(asked, 1);
+      expect(transport.events, hasLength(2));
+      expect(transport.events.last, isNot(contains('diagnostics')));
+    });
+  });
+
+  test('an error a listener in another zone reports while the callback runs '
+      'goes without groups', () async {
+    var asked = 0;
+    late final NoticebirdClient reporter;
+    final listener = Zone.current.bindCallback(
+      () => reporter.captureException(StateError('b'), stack),
+    );
+    reporter = client(
+      groups: () {
+        if (++asked < 5) listener();
+        return {
+          'sync': {'pending': 1},
+        };
+      },
+    );
+    await reporter.captureException(ArgumentError('a'), stack);
+    expect(asked, 1);
+    expect(
+      [for (final event in transport.events) event.containsKey('diagnostics')],
+      [false, true],
+    );
+  });
+
   group('an event over 64 KiB', () {
     /// About [bytes] of `extra`: at most 20 lists of 20 texts.
     Map<String, Object?> extraOf(int bytes) {
@@ -255,12 +381,18 @@ void main() {
       'queue': {for (var i = 0; i < 20; i++) 'k$i': 'v' * 60},
     };
 
-    Future<Map<String, Object?>> sent(Map<String, Object?> extra) async {
-      final reporter = client(groups: () => groups)
-        ..addBreadcrumb('List opened');
+    Future<Map<String, Object?>> sent(
+      Map<String, Object?> extra, {
+      bool crashDiagnostics = true,
+      StackTrace? trace,
+    }) async {
+      final reporter = client(
+        groups: () => groups,
+        crashDiagnostics: crashDiagnostics,
+      )..addBreadcrumb('List opened');
       final result = await reporter.captureException(
         StateError('a'),
-        stack,
+        trace ?? stack,
         extra: extra,
         tags: {AllowedTag.feature: 'lists'},
       );
@@ -272,17 +404,90 @@ void main() {
       return event;
     }
 
-    test('goes without its diagnostics, then without its extra', () async {
+    test('goes without its diagnostics when that is enough, and says '
+        'so', () async {
       final small = await sent(extraOf(40000));
-      expect(small.keys, containsAll(['diagnostics', 'extra']));
+      expect(small['diagnostics'], groups);
+      expect(small, contains('extra'));
 
       final large = await sent(extraOf(62000));
-      expect(large, isNot(contains('diagnostics')));
       expect(large, contains('extra'));
+      expect(large['diagnostics'], {
+        'noticebird': {
+          'diagnostics_dropped': 'too_large',
+          'dropped_values': 52,
+        },
+      });
+    });
 
-      final oversized = await sent(extraOf(90000));
-      expect(oversized, isNot(contains('extra')));
-      expect(oversized, isNot(contains('diagnostics')));
+    test('goes without its extra when that alone is too large, and keeps its '
+        'diagnostics', () async {
+      final event = await sent(extraOf(90000));
+      expect(event, isNot(contains('extra')));
+      expect(event['diagnostics'], {
+        ...groups,
+        'noticebird': {'extra_dropped': 'too_large'},
+      });
+    });
+
+    test('says so without crashDiagnostics too', () async {
+      final event = await sent(extraOf(90000), crashDiagnostics: false);
+      expect(event, isNot(contains('extra')));
+      expect(event['diagnostics'], {
+        'noticebird': {'extra_dropped': 'too_large'},
+      });
+    });
+
+    test('goes without both when neither is enough', () async {
+      final event = await sent(
+        extraOf(5000),
+        // Three bytes a character.
+        trace: StackTrace.fromString(
+          [
+            for (var i = 0; i < 40; i++)
+              '#$i ${'\u4e2d' * 505} (package:app/a.dart:1:1)',
+          ].join('\n'),
+        ),
+      );
+      expect(event, isNot(contains('extra')));
+      expect(event['diagnostics'], {
+        'noticebird': {
+          'extra_dropped': 'too_large',
+          'diagnostics_dropped': 'too_large',
+          'dropped_values': 52,
+        },
+      });
+    });
+
+    test('has nothing to say under regulatedStrict, where it has no '
+        'extra', () async {
+      await client(
+        groups: () => groups,
+        profile: CrashPrivacyProfile.regulatedStrict,
+      ).captureException(StateError('a'), stack, extra: extraOf(90000));
+      expect(transport.events.single, isNot(contains('extra')));
+      expect(transport.events.single, isNot(contains('diagnostics')));
+    });
+
+    test('is noted in a debug build once, and not for a repeat', () async {
+      final notes = <String>[];
+      await runZoned(
+        () async {
+          final reporter = client(groups: () => groups);
+          for (var i = 0; i < 2; i++) {
+            await reporter.captureException(
+              StateError('a'),
+              stack,
+              extra: extraOf(90000),
+            );
+          }
+        },
+        zoneSpecification: ZoneSpecification(
+          print: (_, _, _, line) => notes.add(line),
+        ),
+      );
+      expect(transport.events, hasLength(1));
+      expect(notes, ['noticebird: event too large, sent without its extra']);
     });
   });
 }

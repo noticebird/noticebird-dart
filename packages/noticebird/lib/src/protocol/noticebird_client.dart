@@ -346,21 +346,56 @@ final class NoticebirdClient {
 
   /// What [FeedbackConfig.contextDiagnostics] answers now. A callback that
   /// throws adds nothing, and neither does one asked again by what it does
-  /// itself.
+  /// itself, at once or later ([_contextZone]).
   Map<String, Map<String, Object?>> _contextDiagnostics() {
-    if (_takingContext) return const {};
+    if (_inContext) return const {};
     _takingContext = true;
     try {
-      return _snapshot(
-        _config.feedback?.contextDiagnostics?.call() ?? const {},
-      );
-    } catch (_) {
-      // The app's own code: the report still goes, without its groups.
-      return const {};
+      return runZonedGuarded(
+            () {
+              try {
+                return _snapshot(
+                  _config.feedback?.contextDiagnostics?.call() ?? const {},
+                );
+              } catch (_) {
+                // The app's own code: the report still goes, without its
+                // groups.
+                return const {};
+              }
+            },
+            _captureLeftBehind,
+            zoneValues: {_contextZone: true},
+          ) ??
+          const {};
     } finally {
       _takingContext = false;
     }
   }
+
+  /// Captures [error], which work the context callback left behind did not
+  /// catch. In the app's own handler for such errors the capture of it would
+  /// ask the callback again, which leaves the next one: so it is captured
+  /// here, where the callback is not asked. It is the app's own handler's when
+  /// no capture asks the callback.
+  void _captureLeftBehind(Object error, StackTrace stackTrace) {
+    if (!_sendsDiagnostics || _transport == null) {
+      Zone.current.handleUncaughtError(error, stackTrace);
+      return;
+    }
+    _debugNote('contextDiagnostics left an error behind: $error');
+    runZoned(
+      () => unawaited(captureException(error, stackTrace)),
+      zoneValues: {_contextZone: true},
+    );
+  }
+
+  /// Marks the zone the context callback runs in, and so all it leaves
+  /// behind.
+  final Object _contextZone = Object();
+
+  /// Whether this is the doing of the context callback: while it runs, also
+  /// of a listener it calls in another zone, and of what it left behind.
+  bool get _inContext => _takingContext || Zone.current[_contextZone] == true;
 
   bool _takingContext = false;
 
@@ -824,8 +859,8 @@ final class NoticebirdClient {
       );
       // Written, and so checked, at capture time: an invalid event (a
       // session id the protocol refuses) is dropped instead of poisoning the
-      // queue.
-      var written = _write(event);
+      // queue. One that is only too large is made to fit below, once it goes.
+      final whole = _writeWithinLimit(event);
       builtId = event.eventId;
       final now = _clock().toUtc();
       if (!_isLiveDebugSessionActiveAt(now)) {
@@ -848,11 +883,12 @@ final class NoticebirdClient {
       }
       // Last: the app is asked for an event that goes, and nothing its
       // callback does changes what the event says.
-      if (_eventDiagnostics(error) case final diagnostics?) {
-        written = _write(
-          _rebuilt(event, extra: event.extra, diagnostics: diagnostics),
-        );
-      }
+      final diagnostics = _eventDiagnostics(error);
+      final written = whole != null && diagnostics == null
+          ? whole
+          : _write(
+              _rebuilt(event, extra: event.extra, diagnostics: diagnostics),
+            );
       try {
         await transport.send(written.json);
         // A live sync repeats the trail on purpose; a real event marks what
@@ -1161,10 +1197,10 @@ final class NoticebirdClient {
   }
 
   /// The app's groups a native crash of this run would carry, asked anew.
-  /// While the app's callback runs, the ones it answered last: a step it adds
-  /// itself may write the run state.
+  /// For what the app's callback does itself ([_inContext]), the ones it
+  /// answered last: a step it adds may write the run state.
   Map<String, Map<String, Object>> _nativeRunDiagnostics() {
-    if (!_sendsDiagnostics || _takingContext) return _runDiagnostics;
+    if (!_sendsDiagnostics || _inContext) return _runDiagnostics;
     return _runDiagnostics = DiagnosticGroups.toJson(_crashDiagnostics());
   }
 
@@ -1301,23 +1337,53 @@ final class NoticebirdClient {
   }
 
   /// [event] as the transport sends it and the store keeps it; throws a
-  /// [ProtocolException] for an event the protocol refuses. One over
-  /// [CrashEvent.maxEncodedBytes] goes without its diagnostics, and when that is
-  /// not enough without its `extra` too.
+  /// [ProtocolException] for an event the protocol refuses.
+  ///
+  /// One over [CrashEvent.maxEncodedBytes] goes without its diagnostics when
+  /// that is enough, else without its `extra`, else without both, and says in
+  /// its diagnostics what went ([restoreDiagnostics]). Under `regulatedStrict`
+  /// an event has neither, so there is nothing to leave out or to say.
   static _WrittenEvent _write(CrashEvent event) {
+    if (_writeWithinLimit(event) case final written?) return written;
+    final hasDiagnostics = event.diagnostics != null;
+    final hasExtra = event.extra.isNotEmpty;
+    for (final (without, diagnostics, extra) in [
+      if (hasDiagnostics) ('its diagnostics', false, true),
+      if (hasExtra) ('its extra', true, false),
+      if (hasDiagnostics && hasExtra)
+        ('its diagnostics and its extra', false, false),
+    ]) {
+      final smaller = _writeWithinLimit(
+        _rebuilt(
+          event,
+          extra: extra ? event.extra : const {},
+          diagnostics: restoreDiagnostics(
+            DiagnosticGroups.toJson(event.diagnostics ?? const {}),
+            tooLarge: (diagnostics: !diagnostics, extra: !extra),
+            maxBytes: CrashEvent.maxDiagnosticsBytes,
+          ),
+        ),
+      );
+      if (smaller == null) continue;
+      _debugNote('event too large, sent without $without');
+      return smaller;
+    }
+    throw const ProtocolException(
+      ProtocolViolation.oversized,
+      r'$',
+      'The event is too large without its diagnostics and its extra too',
+    );
+  }
+
+  /// [event] written, or `null` when it is over [CrashEvent.maxEncodedBytes];
+  /// throws a [ProtocolException] for one the protocol refuses otherwise.
+  static _WrittenEvent? _writeWithinLimit(CrashEvent event) {
     try {
       return _WrittenEvent(event.eventId, event.toCanonicalJson());
     } on ProtocolException catch (refusal) {
-      final tooLarge =
-          refusal.violation == ProtocolViolation.oversized &&
-          refusal.path == r'$';
-      if (tooLarge && event.diagnostics != null) {
-        _debugNote('event too large, sent without its diagnostics');
-        return _write(_rebuilt(event, extra: event.extra));
-      }
-      if (tooLarge && event.extra.isNotEmpty) {
-        _debugNote('event too large, sent without its extra');
-        return _write(_rebuilt(event));
+      if (refusal.violation == ProtocolViolation.oversized &&
+          refusal.path == r'$') {
+        return null;
       }
       rethrow;
     }
@@ -1326,8 +1392,8 @@ final class NoticebirdClient {
   /// [event] with this [extra] and these [diagnostics] in place of its own.
   static CrashEvent _rebuilt(
     CrashEvent event, {
-    Map<String, Object?> extra = const {},
-    Map<String, Map<String, DiagnosticValue>>? diagnostics,
+    required Map<String, Object?> extra,
+    required Map<String, Map<String, DiagnosticValue>>? diagnostics,
   }) => CrashEvent(
     eventId: event.eventId,
     occurredAt: event.occurredAt,
@@ -1522,10 +1588,11 @@ final class NoticebirdClient {
   /// `#<i> <function> (<location>)` ([_renderFrame]):
   ///
   /// - VM frames of a package (`#0 method (package:app/file.dart:1:2)`), with
-  ///   their own number; a closure (`Cubit.load.<anonymous closure>`) and a
-  ///   constructor (`new Session`) included;
-  /// - the friendly frames `package:stack_trace` writes on the web
-  ///   (`package:app/file.dart 1:2  method`);
+  ///   their own number; a closure (`Cubit.load.<anonymous closure>`), a
+  ///   constructor (`new Session`) and one the VM gives no line for
+  ///   (`(package:app/file.dart)`) included;
+  /// - the friendly frames of `package:stack_trace`
+  ///   (`package:app/file.dart 1:2  method`), by the same rules;
   /// - the JavaScript frames of a dart2js build: V8's
   ///   (`at cOy.$0 (https://host/main.dart.js:375562:14)`, also anonymous,
   ///   `async` and `new`) and Firefox's and Safari's
@@ -1542,8 +1609,8 @@ final class NoticebirdClient {
   /// are read, and no line they end in.
   ///
   /// Past the 50 a frame is kept only while the trace holds fewer than
-  /// [groupedFrames] of those an error is grouped by, so a recursion of
-  /// closures does not cut them off.
+  /// [groupedFrames] of those an error is grouped by ([isGroupedFrame]), so a
+  /// recursion of closures does not cut them off.
   static String _sanitizeStack(String source) {
     final end = source.length <= _maxStackRead
         ? source.length
@@ -1554,12 +1621,12 @@ final class NoticebirdClient {
       if (frames.length >= _maxFrames && grouped >= groupedFrames) break;
       final frame = _parseFrame(line.trim(), '${frames.length}');
       if (frame == null) continue;
-      final isGrouped = !(frame.function?.contains(' ') ?? false);
+      final rendered = _renderFrame(frame);
+      final isGrouped = isGroupedFrame(rendered);
       if (frames.length >= _maxFrames && !isGrouped) continue;
-      if (_renderFrame(frame) case final rendered?) {
-        frames.add(rendered);
-        if (isGrouped) grouped++;
-      }
+      if (redactCrashText(rendered) != rendered) continue;
+      frames.add(rendered);
+      if (isGrouped) grouped++;
     }
     return frames.join('\n');
   }
@@ -1585,13 +1652,13 @@ final class NoticebirdClient {
       );
     }
     if (_friendlyFrame.firstMatch(line) case final friendly?) {
-      final column = friendly.group(3);
+      final position = friendly.group(2);
       return (
         index: next,
-        function: friendly.group(4),
+        function: friendly.group(3),
         location:
-            'package:${friendly.group(1)}:${friendly.group(2)}'
-            '${column == null ? '' : ':$column'}',
+            'package:${friendly.group(1)}'
+            '${position == null ? '' : ':$position'}',
       );
     }
     final js = _jsFrames
@@ -1609,22 +1676,21 @@ final class NoticebirdClient {
     );
   }
 
-  /// [frame] in the VM shape, or null when it cannot be sent.
+  /// [frame] in the VM shape.
   ///
   /// The function's name is respelled as a native frame symbol is
   /// ([respellSymbol]), so it keeps its words: `AuthHeader.bearer`, which
   /// would take the location after it as its token, is sent as
   /// `AuthHeader.bearer_`. A frame without a name is written `<anonymous>`.
-  /// A frame the redaction patterns still match (a name holding an e-mail
-  /// address, a script or file named like a phone number) is left out: it
-  /// cannot be redacted and stay a frame.
-  static String? _renderFrame(_Frame frame) {
+  /// One the redaction patterns still match (a name holding an e-mail
+  /// address, a script or file named like a phone number) is left out by
+  /// [_sanitizeStack]: it cannot be redacted and stay a frame.
+  static String _renderFrame(_Frame frame) {
     final function = switch (frame.function) {
       final name? => respellSymbol(name),
       null => '<anonymous>',
     };
-    final rendered = '#${frame.index} $function (${frame.location})';
-    return redactCrashText(rendered) == rendered ? rendered : null;
+    return '#${frame.index} $function (${frame.location})';
   }
 
   /// The characters a line of a trace has at most to be read as a frame: far
@@ -1633,7 +1699,7 @@ final class NoticebirdClient {
 
   static final _vmFrame = RegExp(
     '^#([0-9]+)\\s+($_vmFunction)\\s+'
-    r'\((package:[A-Za-z0-9_./-]+:\d+(?::\d+)?)\)',
+    r'\((package:[A-Za-z0-9_./-]+(?::\d+){0,2})\)',
   );
 
   /// A function as the VM names it: without a space, but for the `new ` before
@@ -1642,8 +1708,12 @@ final class NoticebirdClient {
   /// line is read once.
   static const _vmFunction =
       r'(?:new )?(?=[^\s(])[^\s(<]*(?:<(?:anonymous closure>)?[^\s(<]*)*';
+
+  /// `package:stack_trace` puts two spaces before the function: one is all
+  /// that tells a frame without a line from prose about a file.
   static final _friendlyFrame = RegExp(
-    r'^(?:package:|packages/)([A-Za-z0-9_./-]+\.dart)\s+(\d+)(?::(\d+))?\s+((?:new )?[A-Za-z0-9_.<>$]+)$',
+    r'^(?:package:|packages/)([A-Za-z0-9_./-]+\.dart)'
+    '(?:\\s+(\\d+(?::\\d+)?)\\s+|\\s{2,})($_vmFunction)\$',
   );
 
   /// The JavaScript frame shapes, each with the function (empty when there

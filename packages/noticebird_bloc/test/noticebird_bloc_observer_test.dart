@@ -392,24 +392,42 @@ void main() {
       expect(await failures(), ['RefusedBloc failed']);
     });
 
-    test('of the same error object after another event or change is a new '
-        'one', () async {
+    test(
+      'that a handler catches from emit and passes on is one step',
+      () async {
+        Bloc.observer = const NoticebirdBlocObserver();
+        await (RefusedBloc(passesOn: true)..add(1)).close();
+        expect(await failures(), ['RefusedBloc failed']);
+      },
+    );
+
+    test('that comes back as the same error is a new step', () async {
       Bloc.observer = const NoticebirdBlocObserver();
-      final error = StateError('the same');
-      final bloc = RethrowingBloc(error)..add(1);
-      await pumpEventQueue();
-      bloc.add(2);
-      await bloc.close();
       CounterCubit()
-        ..fail(error)
-        ..emit(1)
-        ..fail(error);
+        ..fail(const _NetworkError())
+        ..fail(const _NetworkError());
+      await runZonedGuarded(() async {
+        // Two at once: they fail beside each other.
+        final bloc = RethrowingBloc(const _NetworkError())
+          ..add(1)
+          ..add(2);
+        await pumpEventQueue();
+        bloc.add(3);
+        await bloc.close();
+      }, (_, _) {});
       expect(await failures(), [
-        'RethrowingBloc failed',
-        'RethrowingBloc failed',
-        'CounterCubit failed',
-        'CounterCubit failed',
+        for (var i = 0; i < 2; i++) 'CounterCubit failed',
+        for (var i = 0; i < 3; i++) 'RethrowingBloc failed',
       ]);
+    });
+
+    test('that comes back without a trace is a new step', () async {
+      Bloc.observer = const NoticebirdBlocObserver();
+      // ignore: invalid_use_of_protected_member
+      final add = CounterBloc().addError;
+      add(const _NetworkError(), StackTrace.empty);
+      add(const _NetworkError(), StackTrace.empty);
+      expect(await failures(), ['CounterBloc failed', 'CounterBloc failed']);
     });
 
     test('of two blocs with the same error is one step each', () async {
@@ -517,8 +535,15 @@ final class FailingBloc extends Bloc<SignIn, SessionState> {
 /// Its state is refused, so `emit` reports the error, and the handler that
 /// lets it through reports it again.
 final class RefusedBloc extends Bloc<int, int> {
-  RefusedBloc() : super(0) {
-    on<int>((event, emit) => emit(event));
+  RefusedBloc({bool passesOn = false}) : super(0) {
+    on<int>((event, emit) async {
+      try {
+        emit(event);
+      } catch (error, stackTrace) {
+        if (!passesOn) rethrow;
+        addError(error, stackTrace);
+      }
+    });
   }
 
   @override
@@ -528,10 +553,17 @@ final class RefusedBloc extends Bloc<int, int> {
   }
 }
 
-/// Every event fails with the same object.
+final class _NetworkError implements Exception {
+  const _NetworkError();
+}
+
+/// Every event fails with the same object, a moment after it came in.
 final class RethrowingBloc extends Bloc<int, int> {
   RethrowingBloc(Object error) : super(0) {
-    on<int>((event, emit) => addError(error, StackTrace.empty));
+    on<int>((event, emit) async {
+      await Future<void>.value();
+      throw error;
+    });
   }
 }
 

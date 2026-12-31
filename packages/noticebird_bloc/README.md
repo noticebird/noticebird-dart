@@ -43,8 +43,9 @@ Every error a bloc or a cubit reports is one step too, at level error:
 | message | `CartBloc failed` |
 | details | `error`, the type of the error; `state`, the type of the state the bloc is in; `lastEvent`, the type of the last event it received (a bloc's only) |
 
-It has no action. An error that `emit` and then the event handler report is one
-step.
+It has no action. One failure reported twice, by `emit` and then by the event
+handler, with the same stack trace, is one step. An error that comes back is a new
+step, also when it is the same `const` or enum value.
 
 - `lastEvent` is the last event the bloc received, not proven to be the cause: a
   bloc can handle several at once.
