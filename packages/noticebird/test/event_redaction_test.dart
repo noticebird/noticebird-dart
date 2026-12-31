@@ -159,10 +159,43 @@ void main() {
     }
   });
 
+  test('prose about a token reaches the event as the app wrote it, in the '
+      'message, a breadcrumb, a tag, the grouping key and extra', () async {
+    const text =
+        'APNS token has not been received on the device yet. Please ensure '
+        'the APNS token is available';
+    final reporter = client()..addBreadcrumb(text);
+
+    final result = await reporter.captureException(
+      StateError('$text | context: op:deleteDeviceToken'),
+      StackTrace.empty,
+      tags: {
+        AllowedTag.feature: 'refreshToken',
+        // What the server reads after the tag before it.
+        AllowedTag.component: ':next',
+      },
+      groupingKey: const [text, 'deleteDeviceToken', '=next'],
+      extra: const {'reason': text, 'operation': 'deleteDeviceToken'},
+    );
+
+    expect(result.outcome, CaptureOutcome.sent);
+    final event = transport.events.single;
+    expect(privacyMatches(event), isEmpty);
+    expect(
+      event['exception']['sanitizedMessage'],
+      'Bad state: $text | context: op:deleteDeviceToken.',
+    );
+    expect(event['breadcrumbs'].single['message'], text);
+    expect(event['tags'], {'feature': 'refreshToken.', 'component': ':next'});
+    expect(event['groupingKey'], [text, 'deleteDeviceToken.', '=next']);
+    expect(event['extra'], {'reason': text, 'operation': 'deleteDeviceToken.'});
+  });
+
   group('a route template with what a redaction pattern matches', () {
     for (final MapEntry(key: route, value: redacted) in {
       '/invite/person@example.com': '/invite/[REDACTED]',
       '/hosts/1.2.3.4/status': '/hosts/[REDACTED]/status',
+      '/reset-password': '/reset-password.',
     }.entries) {
       test('$route reaches the event redacted', () async {
         final reporter = client()..setRouteTemplate(route);
@@ -202,7 +235,8 @@ void main() {
       'out, and the step kept', () async {
     final reporter = client()
       ..addBreadcrumb('Opened', action: 'open.$uuid', category: 'ui')
-      ..addBreadcrumb('Opened', action: 'open.list', category: 'token');
+      ..addBreadcrumb('Opened', action: 'open.list', category: 'bearer')
+      ..addBreadcrumb('Kept', action: 'auth.refreshToken', category: 'token');
 
     await reporter.captureException(StateError('boom'), StackTrace.empty);
 
@@ -214,6 +248,12 @@ void main() {
         'at': '2026-10-13T10:00:00.000Z',
         'message': 'Opened',
         'action': 'open.list',
+      },
+      {
+        'at': '2026-10-13T10:00:00.000Z',
+        'message': 'Kept',
+        'action': 'auth.refreshToken',
+        'category': 'token',
       },
     ]);
     expect(event['breadcrumbDrops'], {'detailsDropped': 2, 'stepsDropped': 0});

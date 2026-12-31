@@ -69,6 +69,26 @@ before 0.11.0 is meant for release use.
   such a name cost the step its action, its detail or a part of its message.
   A name that starts with `$` starts at its first letter (`$ProfileState` →
   `ProfileState`), where it was `_ProfileState`, which no detail takes.
+- Prose about a credential stays readable: `APNS token has not been received`
+  and `invalid token for user` are sent as written, where the credential word
+  and the word after it became `[REDACTED]`. After a credential word, or a
+  word that leads to its value (`is`, `value`, `Basic`), only a word of a
+  closed list of plain words (English, and some Dutch) stays; any other goes,
+  whatever it looks like.
+- More credentials go: one that prose puts further on (`token is abc123`,
+  `password for bob is hunter2`), one after the name of a way to authorize
+  (`Authorization: Bearer abc`, of which only `Bearer` went), one in quotes with
+  its spaces, one under a key in quotes (`{"password":"hunter2"}`) and one after
+  `API key` as two words. Of `token abc123` the word `token` is kept.
+- A text that ends in a credential word keeps it, with a full stop after it
+  (`deleteDeviceToken` → `deleteDeviceToken.`), where it became `[REDACTED]`.
+  A breadcrumb's action, category or detail, a dependency's name or code and a
+  termination's namespace that end in one are kept as they are, except after
+  `bearer`.
+- A `groupingKey` part that holds a credential word may read differently than
+  before, and then groups into a new issue. An event without a `groupingKey`
+  groups as it did, except a native crash with a frame in an app image whose name
+  ends in a credential word.
 
 ## 0.10.1
 

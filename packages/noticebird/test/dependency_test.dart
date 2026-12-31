@@ -219,7 +219,7 @@ void main() {
         failure: DependencyFailure.error,
       ),
       CrashDependency(name: 'db.10.0.0.1', failure: DependencyFailure.error),
-      CrashDependency(name: 'vault.token', failure: DependencyFailure.error),
+      CrashDependency(name: 'vault.bearer', failure: DependencyFailure.error),
     ]) {
       final result = await reporter.captureException(
         StateError('boom'),
@@ -234,6 +234,21 @@ void main() {
       expect(event, isNot(contains('dependency')));
       expect(privacyMatches(event), isEmpty);
     }
+  });
+
+  test('a dependency named after a credential stays', () async {
+    await client().captureException(
+      StateError('boom'),
+      _stack,
+      dependency: const CrashDependency(
+        name: 'vault.token',
+        failure: DependencyFailure.error,
+      ),
+    );
+
+    final event = transport.events.single;
+    expect((event['dependency']! as Map)['name'], 'vault.token');
+    expect(privacyMatches(event), isEmpty);
   });
 
   test('the dependency is no part of the client\'s deduplication', () async {

@@ -818,8 +818,9 @@ in between loses nothing. `regulatedStrict` refuses an unencrypted store.
 ## 9. Privacy profiles
 
 Every profile sanitizes on the device. Messages, breadcrumb messages, tag
-strings, `extra` string values and the grouping key lose emails, JWTs,
-bearer/token/secret/password/api-key/authorization patterns, UUIDs, phone
+strings, `extra` string values and the grouping key lose emails, JWTs, the
+credential after a word such as bearer, token, secret, password, api-key or
+authorization (prose such as `the token has expired` stays), UUIDs, phone
 numbers, IPv4 addresses and health values (the protocol's
 `PrivacyPatterns`); a breadcrumb detail that holds one is left out instead
 (§4); tag strings are cut to 100 characters, breadcrumb messages to 200;

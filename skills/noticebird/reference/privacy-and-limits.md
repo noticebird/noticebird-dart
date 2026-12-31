@@ -38,7 +38,7 @@ the trail of a feedback report) and keeps the other defaults.
 | breadcrumb `action` / `category` | `^[a-z][A-Za-z0-9_.-]*$`, at most 100 / `^[a-z][a-z0-9_]*$`, at most 32 | left out alone, and counted; the step is kept |
 | breadcrumb `details` | at most 16 entries; names `^[a-z][A-Za-z0-9_]*(\.[a-z][A-Za-z0-9_]*)*$`, at most 48; a finite number of at most 2^53, a boolean or a string of at most 64 `[A-Za-z0-9_.:/+-]` | an entry whose name or value the protocol refuses, whose name names a credential, health measure or identity, or that reads as one together with its value (`name: value`), is left out alone and counted; under `regulatedStrict` every string |
 | `groupingKey` | at most 8 parts of at most 100 characters | each part redacted and cut, empty parts left out, the first 8 kept; none left is no key |
-| `dependency` (`CrashDependency`) | `name` `^[a-z][a-z0-9_.-]{0,47}$`, a service's name and nothing else; `code` `^[A-Za-z0-9]{1,8}$` | an explicit one throws in a debug build; otherwise the dependency is left out and the event sent. One whose name or code a redaction pattern matches (a digit run of ten or more, a UUID, an IPv4 address, a name ending in a credential word) is left out too |
+| `dependency` (`CrashDependency`) | `name` `^[a-z][a-z0-9_.-]{0,47}$`, a service's name and nothing else; `code` `^[A-Za-z0-9]{1,8}$` | an explicit one throws in a debug build; otherwise the dependency is left out and the event sent. One whose name or code a redaction pattern matches (a digit run of ten or more, a UUID, an IPv4 address, a name ending in `bearer`) is left out too |
 | `extra` | below | left out or cut, silently |
 | the whole event | 65,536 bytes (64 KiB) of canonical JSON | the event is `dropped`; a large `extra` is the usual cause |
 
@@ -70,11 +70,28 @@ redacted but left out, when its entry read as `name: value` holds a match:
 
 - email addresses
 - JWTs (`eyJ…`.`…`.`…`)
-- `bearer` / `token` / `secret` / `password` / `api_key` / `authorization` followed by
-  `:`, `=` or whitespace, and any of those words at the end of a value
+- credentials, by the words `bearer`, `token`, `secret`, `password`, `api_key` and
+  `authorization` (below)
 - UUID-shaped hex runs, phone-number-like digit runs, IPv4 addresses
 - `glucose`, `ecg`, `electrocardiogram`, `heart rate`, `blood pressure`, `spo2`,
   `diagnosis`, `observation` followed by `:` or `=`
+
+Prose about a credential stays, the credential goes:
+
+| Text | Sent |
+|---|---|
+| `the token has expired`, `invalid token for user` | as written |
+| `token abc123`, `the password hunter`, `password is hunter` | `token [REDACTED]`, `the password [REDACTED]`, `password is [REDACTED]` |
+| `password for bob is hunter2` | `password for bob is [REDACTED]` |
+| `token: abc`, `Bearer abc`, `Authorization: Basic abc` | `[REDACTED]`, the word included |
+| `op:deleteDeviceToken` (a credential word ends the text) | `op:deleteDeviceToken.` |
+
+Right after a credential word, or a word that leads to its value (`is`, `value`, `Basic`),
+only a word of a closed list of plain words (English, and some Dutch) stays, so a word the
+list does not know goes there even when it is prose. Further on in the clause a word goes
+when it looks like a value: letters and digits mixed, or in quotes or not plainly written after
+`is` or `was`. An all-letter password further on (`password for bob is hunter`) passes. The
+full stop keeps the next value of the event from reading as the credential.
 
 The patterns are built from the protocol's `PrivacyPatterns`. A breadcrumb `action` or
 `category` that matches one is left out of its step, and counted. The platform checks a

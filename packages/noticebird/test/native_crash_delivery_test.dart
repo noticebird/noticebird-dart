@@ -869,7 +869,7 @@ void main() {
         'alone', () {
       for (final namespace in [
         'SIM_31612345678',
-        'ACCESS_TOKEN',
+        'ACCESS_BEARER',
         'signal',
         'N' * 33,
       ]) {
@@ -888,6 +888,21 @@ void main() {
         }, reason: namespace);
         expect(_privacyMatches(event), isEmpty, reason: namespace);
       }
+    });
+
+    test('a namespace named after a credential stays', () {
+      final event = _build(
+        _record(
+          termination: const NativeTermination(
+            state: NativeTerminationState.unrecognized,
+            namespace: 'ACCESS_TOKEN',
+          ),
+        ),
+        _ledger(),
+        privacyProfile: CrashPrivacyProfile.privacyDefault,
+      )!;
+      expect(event.nativeCrash!.termination!.namespace, 'ACCESS_TOKEN');
+      expect(_privacyMatches(event), isEmpty);
     });
   });
 

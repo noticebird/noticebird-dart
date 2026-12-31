@@ -484,8 +484,9 @@ depth limit and per-value caps, all applied silently before send. See
 | breadcrumb details | an entry that reads as personal data left out | every string left out |
 | offline stores | the start's, in the support directory | none by default; your own must report `isEncrypted`, or the start throws |
 
-Sanitization is regex-based redaction of emails, JWTs, `bearer`/`token`/`secret`/
-`password`/`api_key`/`authorization` assignments, UUIDs, phone numbers, IPv4 addresses and
+Sanitization is pattern-based redaction of emails, JWTs, the credential after `bearer`/
+`token`/`secret`/`password`/`api_key`/`authorization` (prose such as `the token has
+expired` stays), UUIDs, phone numbers, IPv4 addresses and
 a set of health terms, built from the protocol's `PrivacyPatterns`. It runs on messages,
 breadcrumb messages, tag strings and `extra` values in every profile, when an event is
 built; a breadcrumb detail that holds a match is left out rather than redacted.

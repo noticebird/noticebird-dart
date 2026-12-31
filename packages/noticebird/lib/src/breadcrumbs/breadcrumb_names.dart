@@ -11,8 +11,8 @@ abstract final class BreadcrumbNames {
   /// web name's `:`) a `_`, and without leading underscores. A name that
   /// ends in a credential word gets a `_` after it (`RefreshToken` →
   /// `RefreshToken_`) and a run of ten or more digits is cut to nine, so
-  /// that the client's redaction does not take the name for a credential or
-  /// a phone number. Empty when nothing is left.
+  /// that the client's redaction does not take the word after the name for a
+  /// credential, or the name for a phone number. Empty when nothing is left.
   ///
   /// ```dart
   /// final name = BreadcrumbNames.typeName('${notifier.runtimeType}');

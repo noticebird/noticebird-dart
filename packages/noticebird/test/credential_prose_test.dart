@@ -1,0 +1,169 @@
+// What the redaction of technical text keeps of prose about credentials, and
+// that a credential itself still goes, whatever words stand before it.
+
+import 'package:noticebird/noticebird.dart';
+import 'package:noticebird/src/protocol/text_sanitizer.dart';
+import 'package:test/test.dart';
+
+void main() {
+  final patterns = [
+    for (final source in PrivacyPatterns.all)
+      RegExp(source, caseSensitive: false),
+  ];
+
+  /// Whether a pattern of the protocol reads a match in [text], or in [text]
+  /// and a value after it, however that starts.
+  bool matches(String text) => patterns.any(
+    (pattern) =>
+        pattern.hasMatch(text) ||
+        pattern.hasMatch('$text\nnext') ||
+        pattern.hasMatch('$text\n: next') ||
+        pattern.hasMatch('$text\n=next'),
+  );
+
+  group('prose about a credential stays as it is', () {
+    for (final text in [
+      '[firebase_messaging/apns-token-not-set] APNS token has not been '
+          'received on the device yet. Please ensure the APNS token is '
+          'available before calling `getAPNSToken()`.',
+      'token expired',
+      'Token expired!',
+      'secret not found',
+      'password required',
+      'api_key missing',
+      'API key missing',
+      'authorization failed',
+      'Authorization header missing',
+      'authorization token is invalid',
+      'invalid token for user',
+      'The refresh token was revoked, sign in again.',
+      "The token doesn't match",
+      'the password is incorrect (attempt 3 of 5)',
+      'password must be at least 12 characters',
+      'token missing/expired',
+      'token is null',
+      'token - expired',
+      'password is correct',
+      'refreshToken | retry: 1',
+      'token refresh failed: SocketException: Connection refused',
+      'token refresh failed: OAuth2Exception (401)',
+      'token rejected at package:app/src/auth2.dart:12:5',
+      'token refused by https://api.example.com/v1/lists',
+      'Tokenizer error in tokens.json',
+      'no value for "token": check the settings',
+      'token is niet beschikbaar',
+      'het token ontbreekt',
+      'de password reset is mislukt',
+    ]) {
+      test(text, () {
+        expect(redactCrashText(text), text);
+        expect(matches(text), isFalse);
+      });
+    }
+  });
+
+  group('a credential goes', () {
+    for (final (text, redacted) in [
+      ('token abc123', 'token [REDACTED]'),
+      ('password hunter2', 'password [REDACTED]'),
+      ('the password hunter', 'the password [REDACTED]'),
+      ('password hunter is wrong', 'password [REDACTED] is wrong'),
+      ('password expired!@#', 'password [REDACTED]'),
+      ('token\nabc', 'token\n[REDACTED]'),
+      ('API key abc', 'API key [REDACTED]'),
+      ('token is abc123', 'token is [REDACTED]'),
+      ('token is\nabc', 'token is\n[REDACTED]'),
+      ('password is hunter', 'password is [REDACTED]'),
+      ('password was: hunter2', 'password was: [REDACTED]'),
+      ('password was: hunter', 'password was: [REDACTED]'),
+      ('password - hunter', 'password - [REDACTED]'),
+      ('password for bob is hunter2', 'password for bob is [REDACTED]'),
+      ('password for bob is p@ss', 'password for bob is [REDACTED]'),
+      ('token for the user abc123def', 'token for the user [REDACTED]'),
+      ('token expired: abc123', 'token expired: [REDACTED]'),
+      ('token changed to dXNlcjpwYXNz=', 'token changed to [REDACTED]'),
+      ('password "correct horse battery"', 'password [REDACTED]'),
+      ('password is "correct horse"!', 'password is [REDACTED]'),
+      (r'password \"correct horse\"', 'password [REDACTED]'),
+      ('token (abc)', 'token [REDACTED]'),
+      ('token <abc> expired', 'token [REDACTED] expired'),
+      ('Authorization Basic dXNlcjpwYXNz', 'Authorization Basic [REDACTED]'),
+      ('authorization token abc', 'authorization token [REDACTED]'),
+      ('authorization header abc', 'authorization header [REDACTED]'),
+      ('access token value abc', 'access token value [REDACTED]'),
+      ('secret my_password abc', 'secret [REDACTED] [REDACTED]'),
+      (
+        'wrong password: hunter2, token xyz',
+        'wrong [REDACTED] token [REDACTED]',
+      ),
+      ('het token is abc', 'het token is [REDACTED]'),
+      // The protocol's own patterns take the word with its value.
+      ('Bearer eyJabc', '[REDACTED]'),
+      ('Bearer token missing', '[REDACTED] missing'),
+      ('token: null', '[REDACTED]'),
+      ('token=abc and more', '[REDACTED] and more'),
+      ('Authorization: Bearer abc.def', '[REDACTED]'),
+      ('Authorization: Basic dXNlcjpwYXNz', '[REDACTED]'),
+      ('password: "correct horse", next', '[REDACTED] next'),
+      ('password => hunter', '[REDACTED]'),
+      ('"password"=>"hunter"', '"[REDACTED]'),
+      ('{"password":"hunter"}', '{"[REDACTED]'),
+      (r'{\"api_key\": \"a b\"}', r'{\"[REDACTED]'),
+      ('API key: abc', '[REDACTED]'),
+      ('authorization: Bearer token abc', '[REDACTED]'),
+      ('password: mytoken abc', '[REDACTED]'),
+      ('token: glucose: 5.4 mmol', '[REDACTED]'),
+      ('token is glucose: 5.4 mmol', 'token is [REDACTED]'),
+      ('glucose: 5 token\nabc', '[REDACTED]\n[REDACTED]'),
+      ('a refresh token:', 'a refresh [REDACTED]'),
+    ]) {
+      test(text, () {
+        expect(redactCrashText(text), redacted);
+        expect(redactCrashText(redacted), redacted);
+        expect(matches(redacted), isFalse);
+      });
+    }
+  });
+
+  group('a credential word at the end keeps its letters', () {
+    for (final (text, closed) in [
+      ('op:deleteDeviceToken', 'op:deleteDeviceToken.'),
+      ('Missing API_KEY', 'Missing API_KEY.'),
+      ('header Bearer \n', 'header Bearer.'),
+      ('no token.', 'no token.'),
+    ]) {
+      test('$text and no value after it reads as its secret', () {
+        expect(redactCrashText(text), closed);
+        expect(redactCrashText(closed), closed);
+        expect(matches(closed), isFalse);
+      });
+    }
+
+    test('at every length a cut can have', () {
+      const text =
+          'The bearer_x, the api-keys, the tokens and passwords; secrets, '
+          'authorizations: a refreshToken';
+      for (var length = 0; length <= text.length + 1; length++) {
+        final cut = sanitizeCrashText(text, maxLength: length);
+        expect(cut.length, lessThanOrEqualTo(length));
+        expect(matches(cut), isFalse, reason: cut);
+      }
+    });
+  });
+
+  test('a cut leaves no part of a credential', () {
+    const texts = [
+      'password hunterhunter, retry',
+      'the password for bob is hunter2hunter2',
+      'password: "hunter hunter hunter"',
+      'token is hunterhunterhunter',
+    ];
+    for (final text in texts) {
+      for (var length = 0; length <= text.length + 12; length++) {
+        final cut = sanitizeCrashText(text, maxLength: length);
+        expect(cut, isNot(contains('hun')), reason: '$length');
+        expect(matches(cut), isFalse, reason: cut);
+      }
+    }
+  });
+}
