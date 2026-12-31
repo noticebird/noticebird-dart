@@ -118,7 +118,10 @@ final class NativeCrashCapture implements NativeCrashCollector {
   final bool _debugBuild;
   final DateTime Function() _clock;
   final bool Function() _bindingReady;
-  final String _engineId = _randomHex(16);
+
+  /// Of the capture from a [start] to its [stop], so the next client's writes a
+  /// record of its own. Null when there is none.
+  String? _engineId;
 
   /// How long [start] waits for the Flutter binding, polling every
   /// [_bindingPoll].
@@ -143,8 +146,9 @@ final class NativeCrashCapture implements NativeCrashCollector {
       if (!await _awaitBinding() || stops != _stops) return;
       // Every engine calls start, debug builds too: it tells the native side
       // that the host still has native capture configured.
+      final engineId = _engineId ??= _randomHex(16);
       final reply = await _methods.invokeMapMethod<String, Object?>('start', {
-        'engineId': _engineId,
+        'engineId': engineId,
         'strict': run.privacyProfile == CrashPrivacyProfile.regulatedStrict,
         'hangs': hangs,
         'diskWrites': diskWrites,
@@ -156,7 +160,7 @@ final class NativeCrashCapture implements NativeCrashCollector {
       final ledger = RunLedger(
         directory: Directory(directory),
         runId: runId,
-        engineId: _engineId,
+        engineId: engineId,
         run: run,
         clock: _clock,
       );
@@ -273,8 +277,11 @@ final class NativeCrashCapture implements NativeCrashCollector {
     _lifecycle?.dispose();
     _lifecycle = null;
     ledger?.flush();
+    final engineId = _engineId;
+    _engineId = null;
+    if (engineId == null) return;
     try {
-      await _methods.invokeMethod<void>('stop', {'engineId': _engineId});
+      await _methods.invokeMethod<void>('stop', {'engineId': engineId});
     } catch (_) {
       // Reporting must never affect the host application.
     }

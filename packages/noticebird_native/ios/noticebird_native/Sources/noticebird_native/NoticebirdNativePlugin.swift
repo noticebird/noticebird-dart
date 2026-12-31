@@ -45,6 +45,8 @@ public final class NoticebirdNativePlugin: NSObject, FlutterPlugin {
             methodChannel: FlutterMethodChannel(name: methodChannelName, binaryMessenger: messenger),
             eventChannel: FlutterEventChannel(name: eventChannelName, binaryMessenger: messenger)
         )
+        // Only a published plugin is told that its engine goes away.
+        registrar.publish(plugin)
         registrar.addMethodCallDelegate(plugin, channel: plugin.methodChannel)
         plugin.eventChannel.setStreamHandler(plugin.arrivals)
         collector.activate()
@@ -87,6 +89,7 @@ public final class NoticebirdNativePlugin: NSObject, FlutterPlugin {
             }
             collector.settle(recordId: recordId, delivered: delivered) { reply(nil) }
         case "stop":
+            engineIds.remove(engineId)
             collector.stop(engineId: engineId) { reply(nil) }
         case "disable":
             collector.disable { reply(nil) }

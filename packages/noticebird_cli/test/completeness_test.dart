@@ -260,6 +260,22 @@ void main() {
       expect(run.exitCode, 0);
     });
 
+    test('says which damaged file may have held the lines', () async {
+      app.delete('$nativeLibs/libplugin.so');
+      final archive = zipOf({
+        'whole/libplugin.so': AppFolder.library(pluginId),
+        'names/libplugin.so.sym': AppFolder.library(
+          pluginId,
+          'add-arm64.so.sym',
+        ),
+      }, stored: true);
+      app.write('build/native-debug-symbols.zip', archive..[500] ^= 0xff);
+      final run = await dryRun();
+      expect(run.out, contains('$pluginId, names without lines'));
+      expect(run.err, contains('The file libplugin.so cannot be taken out of'));
+      expect(run.exitCode, 0);
+    });
+
     test('is not fooled by a link to a file outside the build', () async {
       app.write('private/libplugin.so', AppFolder.library(pluginId));
       app.delete('$nativeLibs/libplugin.so');

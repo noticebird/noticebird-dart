@@ -31,8 +31,9 @@ before 0.11.0 is meant for release use.
   no longer carries that run's foreground state.
 - Of several engines that delivered in one run, the one that wrote last speaks
   for it: after a `close()` and a new start in one process, a crash goes to the
-  new start's session, route and trail. A hang the SDK's watch saw goes to the
-  start it happened in.
+  new start's session, route and trail. A hang that only the SDK's watch
+  reported goes to the start it happened in; the time iOS gives for one is too
+  rough for that.
 - `NoticebirdClient.close()` stops the native capture for this client: no hang
   is watched for after it. A crash after it is still reported by a later start,
   with the route and trail as they were at the close.

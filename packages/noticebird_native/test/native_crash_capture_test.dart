@@ -277,7 +277,11 @@ void main() {
     await Future<void>.delayed(const Duration(milliseconds: 600));
 
     expect(native.watchedFor, hasLength(1));
-    expect(engineFiles().single['routeTemplate'], '/again');
+    // The first client's record stays: a hang of its time is still its.
+    expect(
+      engineFiles().map((engine) => engine['routeTemplate']),
+      unorderedEquals([null, '/again']),
+    );
   });
 
   test('on the web and desktop nothing crosses the channel', () async {

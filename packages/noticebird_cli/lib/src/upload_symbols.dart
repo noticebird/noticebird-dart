@@ -231,6 +231,9 @@ final class _Run {
         }
       }
       if (symbols != null) {
+        if (failure != null && symbols.detail != SymbolDetail.lines) {
+          _err('Names without lines: $label. ${_sentence(failure.message)}');
+        }
         uploads.add(
           SymbolUpload(
             label: symbols.detail == SymbolDetail.lines
