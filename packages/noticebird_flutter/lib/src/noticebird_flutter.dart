@@ -24,6 +24,7 @@ import 'memory_pressure_breadcrumbs.dart';
 ///     apiUrl: CrashHttpTransport.hostedApiUrl,
 ///     publishableKey: 'noticebird_pk_…',
 ///     appName: 'my_app',
+///     appPackages: {'my_app'}, // the name in your pubspec.yaml
 ///   );
 ///   runApp(const MyApp());
 /// }
@@ -81,7 +82,11 @@ final class NoticebirdFlutter {
   ///   cannot work — it starts a client that uploads nothing and sends no
   ///   feedback: the SDK never picks an API by itself;
   /// - names the app [appName], with the version and build the platform
-  ///   reports (`unknown` when it does not answer);
+  ///   reports (`unknown` when it does not answer), and [appPackages] as the
+  ///   Dart packages that are its own code: the name in its `pubspec.yaml`
+  ///   and those of its local packages. A report of a Dart error then points
+  ///   at the first line of the app's own code; without them it does not know
+  ///   which lines those are ([NoticebirdConfig.appPackages]);
   /// - installs the global error handlers ([installErrorHandlers]),
   ///   chained to the ones they replace; a host with a zone of its own
   ///   passes [reportZoneError] as its handler;
@@ -105,10 +110,12 @@ final class NoticebirdFlutter {
   /// ([NoticebirdConfig]);
   /// [onFeedbackSettled] and [feedbackContextDiagnostics] are its
   /// feedback's ([FeedbackConfig.onSettled],
-  /// [FeedbackConfig.contextDiagnostics]). [nativeCrashDiagnostics] sends
-  /// those groups with a native crash too, as the crashed run last had them
-  /// ([NoticebirdConfig.nativeCrashDiagnostics]); off by default, and never
-  /// under `regulatedStrict`.
+  /// [FeedbackConfig.contextDiagnostics]). [crashDiagnostics] sends those
+  /// groups with a crash event too: with a Dart error as they are when it is
+  /// captured, with a native crash as the crashed run last had them. It is off
+  /// by default, and never on under `regulatedStrict`. The callback is then
+  /// asked in the middle of the code that failed: see
+  /// [NoticebirdConfig.crashDiagnostics].
   ///
   /// [background] starts the client of a headless background engine: it
   /// reports, but delivers nothing of earlier runs, flushes nothing by
@@ -120,9 +127,11 @@ final class NoticebirdFlutter {
   /// [ArgumentError] only for arguments no start can work with, as
   /// [NoticebirdConfig] does: an [appName] the protocol refuses, a
   /// [breadcrumbBuffer] out of range, an unencrypted store passed under
-  /// `regulatedStrict`.
+  /// `regulatedStrict`. In a debug build a name in [appPackages] that is no
+  /// package's throws one too; a release build leaves that name out.
   static Future<NoticebirdFlutter> start({
     required String appName,
+    Set<String>? appPackages,
     Uri? apiUrl,
     String? publishableKey,
     http.Client? httpClient,
@@ -133,7 +142,7 @@ final class NoticebirdFlutter {
     CrashDependency? Function(Object error)? dependencyOf,
     int breadcrumbBuffer = FeedbackReport.maxTrailItems,
     NativeCrashCollector? nativeCrashes,
-    bool nativeCrashDiagnostics = false,
+    bool crashDiagnostics = false,
     void Function(FeedbackSettled settled)? onFeedbackSettled,
     CrashOfflineStore? crashStore,
     FeedbackOfflineStore? feedbackStore,
@@ -146,6 +155,7 @@ final class NoticebirdFlutter {
     if (starting != null) return starting;
     final start = _start(
       appName: appName,
+      appPackages: appPackages,
       apiUrl: apiUrl,
       publishableKey: publishableKey,
       httpClient: httpClient,
@@ -156,7 +166,7 @@ final class NoticebirdFlutter {
       dependencyOf: dependencyOf,
       breadcrumbBuffer: breadcrumbBuffer,
       nativeCrashes: nativeCrashes,
-      nativeCrashDiagnostics: nativeCrashDiagnostics,
+      crashDiagnostics: crashDiagnostics,
       onFeedbackSettled: onFeedbackSettled,
       crashStore: crashStore,
       feedbackStore: feedbackStore,
@@ -178,6 +188,7 @@ final class NoticebirdFlutter {
 
   static Future<NoticebirdFlutter> _start({
     required String appName,
+    required Set<String>? appPackages,
     required Uri? apiUrl,
     required String? publishableKey,
     required http.Client? httpClient,
@@ -188,7 +199,7 @@ final class NoticebirdFlutter {
     required CrashDependency? Function(Object error)? dependencyOf,
     required int breadcrumbBuffer,
     required NativeCrashCollector? nativeCrashes,
-    required bool nativeCrashDiagnostics,
+    required bool crashDiagnostics,
     required void Function(FeedbackSettled settled)? onFeedbackSettled,
     required CrashOfflineStore? crashStore,
     required FeedbackOfflineStore? feedbackStore,
@@ -243,13 +254,14 @@ final class NoticebirdFlutter {
       config = NoticebirdConfig(
         privacyProfile: privacyProfile,
         app: _app(appName, packageInfo),
+        appPackages: appPackages,
         pii: pii,
         shouldCapture: shouldCapture,
         dependencyOf: dependencyOf,
         breadcrumbBuffer: breadcrumbBuffer,
         beforeBreadcrumb: beforeBreadcrumb,
         nativeCrashes: nativeCrashes,
-        nativeCrashDiagnostics: nativeCrashDiagnostics,
+        crashDiagnostics: crashDiagnostics,
         offlineStore:
             crashStore ??
             (defaultCrashStore == null

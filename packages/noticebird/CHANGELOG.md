@@ -5,6 +5,17 @@ app on 0.11.0 needs a platform that reads schema 8; an older one refuses its
 events as an unsupported schema version. The hosted platform reads it
 before 0.11.0 is meant for release use.
 
+- `NoticebirdConfig.appPackages`: the Dart packages that are the app's own code. The
+  event of a Dart error names them, so a report points at the first line of the
+  app's own code. A wrong name throws in a debug build and is left out in a
+  release build.
+- The closures and constructors in a trace are kept
+  (`AuthBloc._onLogin.<anonymous closure>`, `new Session`). Until now a frame whose
+  function has a space in its name was left out, and with it often the line that
+  failed. They do not count for the deduplication, and a trace that holds many of
+  them can go past its 50 frames for the eight that do.
+- An event over 64 KiB goes without its `diagnostics`, and when that is not enough
+  without its `extra`, where it was dropped.
 - A native crash carries the trail of its whole run: a step an earlier sent
   event carried stays in it. Until now every sent event emptied the trail the
   collector kept, so a crash after a handled error arrived without the steps
@@ -42,11 +53,13 @@ before 0.11.0 is meant for release use.
 - A hang or a disk write delivered during the run it happened in goes to that
   run, by its process id or run id, with its route and trail. Until now it went
   to an earlier run or was dropped.
-- `NoticebirdConfig.nativeCrashDiagnostics` (off by default): a native crash
-  carries the groups of `FeedbackConfig.contextDiagnostics` as its run last had
-  them, sanitised as a feedback report's and within 4 KiB. The callback is then
-  also asked each time the run state is written, at most twice a second and at
-  a change between foreground and background. Never under `regulatedStrict`,
+- `NoticebirdConfig.crashDiagnostics` (off by default): a crash event carries the
+  groups of `FeedbackConfig.contextDiagnostics`, sanitised as a feedback report's
+  and within 4 KiB: of a Dart error as they are when it is captured, of a native
+  crash as its run last had them. The callback is then also asked inside the
+  `captureException` of each event that goes, and, with a native capture, each time
+  the run state is written, at most twice a second and at a change between
+  foreground and background. Never under `regulatedStrict`,
   and not for the runs before it either once it is turned off.
 - For an own `NativeCrashCollector`: `NativeCrashRecord.termination` and
   `mainThreadHang`, `NativeRecordedRun.aliveAt`,
@@ -102,7 +115,7 @@ before 0.11.0 is meant for release use.
   `groupingKey` part of that shape groups anew.
 - Of a stack trace the first 256 KiB are read, and a line over 1000 characters
   is left out. An `extra` whose strings alone pass a whole event's 64 KiB is
-  not read further: that event is dropped, as it was.
+  not read further: that event goes without it.
 
 ## 0.10.1
 

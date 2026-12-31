@@ -6,8 +6,10 @@ part works and what you can change; you need none of them to start.
 
 ## The shortest path
 
-Follow these steps, and a crash on iOS or Android, a native one or a hang
-included, arrives with the page the user was on, the last steps, the last state
+Follow these steps, and a report says where it went wrong. An error in Dart
+points at the first line of your app's own code, and names the bloc that failed
+and the screens shown before it. A native crash or a hang on iOS or Android
+arrives with the page the user was on, the last steps, the last state
 of the blocs, how the app ended, and, where the platform gives a stack, the
 functions it ended in. What a platform cannot give is in §11, "What a platform
 cannot tell".
@@ -68,6 +70,7 @@ Future<void> main() async {
     apiUrl: CrashHttpTransport.hostedApiUrl,
     publishableKey: 'noticebird_pk_example00000000000000000', // your project's
     appName: 'my_app',
+    appPackages: {'my_app'}, // the name in your pubspec.yaml
     nativeCrashes: NativeCrashCapture(),
   );
   Bloc.observer = NoticebirdBlocObserver(); // before the first bloc is made
@@ -78,6 +81,12 @@ Future<void> main() async {
 This goes beside the Flutter import `main.dart` has; an app with `flutter_bloc`
 imports that instead of `bloc`. The publishable key is in the settings of your
 project in Noticebird. It is no secret: it can only send.
+
+`appPackages` says which lines of a stack are yours. Give the `name:` of your
+`pubspec.yaml`, and those of the packages in your own repository
+(`{'my_app', 'my_app_ui'}`). A report then points past the lines of Flutter and
+of the packages you use at the first one of your own code. Without it, a report
+says that it does not know which lines are yours.
 
 Then add the observer to your `MaterialApp`, or to the `observers` of your
 router:
@@ -234,6 +243,7 @@ for (final failure in noticebird.platformReadFailures) {
 
 | Option | Default | Notes |
 |---|---|---|
+| `appPackages` | none | The Dart packages that are the app's own code, so a report of a Dart error points at its first line there; below. |
 | `privacyProfile` | `privacyDefault` | §9. |
 | `pii` | all identity fields | §5. |
 | `shouldCapture` | none (capture everything) | The capture filter every channel asks; §4. |
@@ -241,11 +251,19 @@ for (final failure in noticebird.platformReadFailures) {
 | `breadcrumbBuffer` | 100 | The breadcrumbs kept in memory (50–200): the trail of a feedback report. |
 | `beforeBreadcrumb` | none | The app's own look at every breadcrumb: change it, or `null` to leave it out; §4. |
 | `nativeCrashes` | none (off) | `NativeCrashCapture()` from `noticebird_native`; §11. |
-| `nativeCrashDiagnostics` | `false` | Sends the groups of `feedbackContextDiagnostics` with a native crash too; §11. |
+| `crashDiagnostics` | `false` | Sends the groups of `feedbackContextDiagnostics` with every crash event too, of a Dart error and of a native crash; §11. |
 | `onFeedbackSettled`, `feedbackContextDiagnostics` | none | §6. |
 | `crashStore`, `feedbackStore` | in the support directory | The host's own stores; §8. |
 | `installErrorHandlers` | `true` | §3. |
 | `background` | `false` | A headless engine's start; below. |
+
+`appPackages` takes at most 16 names as a `pubspec.yaml` writes them (letters,
+digits, `_` and `.`), without `package:`. A wrong name, one that reads as
+personal data (a phone number) and one past the sixteenth throws an
+`ArgumentError` in a debug build; a release build leaves it out. Every event of a
+Dart error carries the whole list, sorted; a native crash has none, since its
+images say which are the app's. A release build for the web and a build with
+`--split-debug-info` give no `package:` lines for it to point at.
 
 `start` answers a `NoticebirdFlutter`: its `client`, its
 `platformReadFailures`, and `close()`, which puts back the handlers it
@@ -288,8 +306,8 @@ and reports from them with `Noticebird.captureException`.
 ### State changes
 
 The client and the start know no state-management library. For blocs and
-cubits the add-on `noticebird_bloc` (§1) records every state change; for
-another library, write a few lines in the observer it has.
+cubits the add-on `noticebird_bloc` (§1) records every state change and every
+failure; for another library, write a few lines in the observer it has.
 
 #### bloc
 
@@ -322,7 +340,22 @@ names: without `nameOf` a step then reads `fl changed` with the action
 names `event` or `state` replaces the type there. The
 [package's README](../packages/noticebird_bloc/README.md) has the rules.
 
-The observer reports no errors (below); `onError` is only passed on.
+An error a bloc reports is a step too, at level error: `CartBloc failed`, with
+the types of the `error`, of the `state` the bloc is in and of the `lastEvent` it
+received (a bloc's only) as its details. So a report names the bloc that failed,
+beside the trail that led to it.
+
+- `lastEvent` is the last event the bloc received, not proven to be the cause: a
+  bloc can handle several at once.
+- `addError`, an `emit` that throws and an event handler that throws leave the
+  step. A cubit's method that throws by itself reaches no observer, so it leaves
+  none: catch the error there and pass it to `addError`.
+- The step is there before the app's own observer gets the error, so a report
+  made in that observer's `onError` holds it. A bloc that overrides `onError` and
+  reports before it calls `super.onError` comes first, and its report does not.
+
+The observer reports no error itself (below): the step is what a report of the
+app's shows.
 
 #### Another library
 
@@ -385,7 +418,8 @@ default: turn it on for one navigator, the one that holds the app's pages. A rou
 named by `describe`, when the host gives one — the place for a router's path
 pattern — else by its `settings.name` when that is a template
 (`NoticebirdClient.isRouteTemplate`: no query or fragment, no id-like
-segment), else by its kind (`MaterialPageRoute`). The rule is one of shape: a
+segment), else by its kind (`MaterialPageRoute`, without the leading `_` of
+Flutter's private classes: `PopupMenuRoute`). The rule is one of shape: a
 path whose segments are words (`/users/jdoe`) passes it, so an app that pushes
 such names gives a `describe`.
 
@@ -491,7 +525,8 @@ limits are in the skill's
 [privacy and limits reference](../skills/noticebird/reference/privacy-and-limits.md)):
 what it can repair it repairs — a value cut, a tag, a breadcrumb or an
 `extra` key left out — and an event it cannot write, such as one with a
-session id the protocol refuses or over 64 KiB, is `dropped` on the device.
+session id the protocol refuses, is `dropped` on the device. One over 64 KiB goes
+without its `diagnostics`, and when that is not enough without its `extra` too.
 
 ### One report per failure
 
@@ -688,8 +723,8 @@ never refused:
   take, and a group or value past the limits, is left out.
 
 `feedbackContextDiagnostics` is asked when the moment is taken. With
-`nativeCrashDiagnostics: true` a native crash carries its groups too, and it is
-asked more often (§11).
+`crashDiagnostics: true` a crash event carries its groups too, and it is asked
+more often (§11).
 
 The report then says what was left out in a diagnostics group of the
 client's own, `noticebird` (`dropped_values`, `screenshot_dropped`, and
@@ -1000,7 +1035,7 @@ reported either way, then without `mainThreadHang`.
   thread's frames as image offsets with each image's file name, debug id,
   architecture and in-app flag. No absolute addresses, registers, other
   threads, log buffers, full paths or identity — ever. No `user` or `extra`.
-- `diagnostics`, only with `nativeCrashDiagnostics: true` (below).
+- `diagnostics`, only with `crashDiagnostics: true` (below).
 - A deterministic event id derived from the report, so a resend is a replay for
   Noticebird: one crash, one event. Native reports bypass the deduplication
   window, are capped at 10 per launch, and `shouldCapture` is asked with the
@@ -1036,13 +1071,14 @@ removed), the native side purges both after three launches without it.
 
 The groups an app gives for a feedback report (`feedbackContextDiagnostics`,
 §6) say what the app was doing: a sync queue, the state of a connection. One
-setting sends the same groups with a native crash:
+setting sends the same groups with every crash event, of a Dart error and of a
+native crash:
 
 ```dart
 await NoticebirdFlutter.start(
   // …
   nativeCrashes: NativeCrashCapture(),
-  nativeCrashDiagnostics: true, // off by default
+  crashDiagnostics: true, // off by default
   feedbackContextDiagnostics: () => {
     'sync': {'pending': queue.length, 'online': network.isOnline},
   },
@@ -1052,20 +1088,28 @@ await NoticebirdFlutter.start(
 - **What leaves the device**: every value in those groups that is a boolean, a
   finite number, an enum's name, a timestamp, a UUID or a token of at most 64
   characters without spaces, with the names of the groups and keys. It goes
-  without anyone pressing send, with every native report: a hang and a disk write
-  as well as a crash. The SDK checks the shape of a value, not its meaning: an
-  account number or a surname is a token too. Put nothing in the groups that must
-  not be sent.
-- **Which moment**: the groups are written down with the run's route and trail,
-  so they are as the app gave them at its last step, change of route or change
-  between foreground and background, up to 500 ms before the end. A change of
-  state without one of these is not seen.
-- **The callback is asked** each time the run is written down: at most twice a
-  second while steps come in, and at a change between foreground and background.
-  It runs on the main thread: answer what is at hand. The first time is right
-  after the start, when the app's services may not exist yet: leave their groups
-  out then, and never create a service in it. One that throws costs the groups of
-  that moment, nothing else.
+  without anyone pressing send, with every error that is sent and every native
+  report: a hang and a disk write as well as a crash. The SDK checks the shape
+  of a value, not its meaning: an account number or a surname is a token too.
+  Put nothing in the groups that must not be sent.
+- **Which moment**: of a Dart error, the groups as they are when it is captured.
+  Of a native crash, the groups that were written down with the run's route and
+  trail, so they are as the app gave them at its last step, change of route or
+  change between foreground and background, up to 500 ms before the end. A change
+  of state without one of these is not seen.
+- **The callback is asked** within the `captureException` that reports an error,
+  once for each event that goes: not for an error `shouldCapture` declines, nor
+  for a repeat that is `deduplicated`. With `nativeCrashes` it is also asked each
+  time the run is written down: at most twice a second while steps come in, and at
+  a change between foreground and background. The first time is then right after
+  the start, when the app's services may not exist yet: leave their groups out
+  then, and never create a service in it.
+- **It runs on the main thread, in the middle of what failed**: an error can be
+  captured during a build or a layout. Answer what is at hand and change nothing:
+  no `setState`, no event to a bloc, no query. It never costs the report. One that
+  throws costs the groups of that moment, one that is slow holds the report up, a
+  step it records goes with the next event, and an error it reports itself goes
+  without groups.
 - **At most 4 KiB**, a quarter of a feedback report's room: the last groups go
   first, so give the ones that matter for a crash first. The group `noticebird`
   counts what was left out (`dropped_values`), as in a report.
@@ -1076,8 +1120,8 @@ await NoticebirdFlutter.start(
   is not sent, and is deleted with that run. Only an event that was already made
   and is waiting to be sent goes as it is.
 
-A crash whose run is not known, or in which no Dart ran, has none. A client you
-build yourself takes `NoticebirdConfig.nativeCrashDiagnostics` and
+A native crash whose run is not known, or in which no Dart ran, has none. A
+client you build yourself takes `NoticebirdConfig.crashDiagnostics` and
 `FeedbackConfig.contextDiagnostics`.
 
 ### What you must declare
@@ -1086,7 +1130,7 @@ The reports are personal data (Apple DTS confirms MetricKit is not gated by the
 "Share With App Developers" setting): declare **Crash Data** in the App Store
 privacy details (not linked to identity, not used for tracking, app
 functionality) and **Crash logs** in Google Play's Data safety form. With
-`nativeCrashDiagnostics`, what your groups hold is part of it. The
+`crashDiagnostics`, what your groups hold is part of it. The
 plugin ships a privacy manifest declaring crash data collection and uses no
 required-reason API.
 
@@ -1183,5 +1227,6 @@ knobs:
 | `deduplicationWindow` | 1 minute | A repeat inside the window (the same grouping key, or the same type and top app frames, line numbers aside) is `deduplicated`. |
 | `sessionIdFactory` | `NoticebirdConfig.processSessionId` | One id per app run; pass your own only when a session means something else. |
 | `locale` | none | The app's locale for each feedback report. |
-| `nativeCrashDiagnostics` | `false` | Sends the groups of the feedback config's `contextDiagnostics` with a native crash too; §11. |
+| `appPackages` | none | The Dart packages that are the program's own code; §2. |
+| `crashDiagnostics` | `false` | Sends the groups of the feedback config's `contextDiagnostics` with every crash event too; §11. |
 | `feedback` | none (off) | `FeedbackConfig` from `package:noticebird/feedback.dart`: transport, `offlineStore`, `onSettled`, `contextDiagnostics`. |

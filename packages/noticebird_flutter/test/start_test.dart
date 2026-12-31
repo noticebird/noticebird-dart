@@ -400,7 +400,7 @@ void main() {
   });
 
   test('the feedback context goes with a native crash with '
-      'nativeCrashDiagnostics only', () async {
+      'crashDiagnostics only', () async {
     Future<Map<String, Object?>> handedOver({bool? setting}) async {
       final collector = _Collector();
       Map<String, Map<String, Object?>> context() => {
@@ -415,7 +415,7 @@ void main() {
           : await NoticebirdFlutter.start(
               appName: 'example_app',
               nativeCrashes: collector,
-              nativeCrashDiagnostics: setting,
+              crashDiagnostics: setting,
               feedbackContextDiagnostics: context,
             );
       Noticebird.addBreadcrumb('List opened');
@@ -425,6 +425,52 @@ void main() {
 
     expect(await handedOver(), isEmpty);
     expect(await handedOver(setting: true), {
+      'sync': {'pending': 2},
+    });
+  });
+
+  test('a Dart error names the app\'s packages, and carries the feedback '
+      'context with crashDiagnostics only', () async {
+    Future<Map<String, Object?>> sent({
+      Set<String>? appPackages,
+      bool? crashDiagnostics,
+    }) async {
+      requests.clear();
+      Map<String, Map<String, Object?>> context() => {
+        'sync': {'pending': 2},
+      };
+      started = crashDiagnostics == null
+          ? await NoticebirdFlutter.start(
+              appName: 'example_app',
+              apiUrl: _api,
+              publishableKey: _key,
+              httpClient: httpClient,
+              feedbackContextDiagnostics: context,
+            )
+          : await NoticebirdFlutter.start(
+              appName: 'example_app',
+              apiUrl: _api,
+              publishableKey: _key,
+              httpClient: httpClient,
+              appPackages: appPackages,
+              crashDiagnostics: crashDiagnostics,
+              feedbackContextDiagnostics: context,
+            );
+      await Noticebird.captureException(StateError('boom'), _stack);
+      started!.close();
+      return envelopes().single;
+    }
+
+    final plain = await sent();
+    expect(plain['exception'], isNot(contains('appPackages')));
+    expect(plain, isNot(contains('diagnostics')));
+
+    final full = await sent(
+      appPackages: {'app_sync', 'app'},
+      crashDiagnostics: true,
+    );
+    expect((full['exception']! as Map)['appPackages'], ['app', 'app_sync']);
+    expect(full['diagnostics'], {
       'sync': {'pending': 2},
     });
   });

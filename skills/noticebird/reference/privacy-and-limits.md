@@ -29,6 +29,7 @@ the trail of a feedback report) and keeps the other defaults.
 | `AppMetadata` `name` / `version` / `build` / `release` | 1–100 / 1–50 / 1–50 / 1–160 characters | `NoticebirdConfig` and the start throw `ArgumentError`; the start reports `unknown` for a version or build the platform gives that the protocol refuses |
 | `PlatformMetadata` `osVersion` / `deviceClass` | 1–100 / 1–100 characters | `NoticebirdConfig` throws `ArgumentError` |
 | `sessionIdFactory`'s id | `^[A-Za-z0-9_-]{16,64}$` | every event is `dropped`, every feedback report `FeedbackRejected(failed)` |
+| `appPackages` | at most 16 names, each `^[A-Za-z_][A-Za-z0-9_.]{0,63}$` and matched by no redaction pattern | the name, or the seventeenth, throws in a debug build; left out in release. None left is not declared |
 | `eventIdFactory`'s id (`NoticebirdClient`) | `^[0-9a-fA-F-]{36}$`; a UUID in the 8-4-4-4-12 shape (such as a UUIDv7) also serves as a feedback report's `relatedEventId` | every event is `dropped` |
 | route template (`setRouteTemplate`, `feedbackMoment(routeTemplate:)`) | starts with `/`, at most 200 characters, and passes `NoticebirdClient.isRouteTemplate`: no query or fragment, no id-like segment | throws in a debug build; left out in release |
 | `setUser` (`CrashUser`) | at least one field; `id` / `email` / `name` / `ipAddress` 1–100 / 1–254 / 1–200 / 1–45 characters | the user is left out |
@@ -40,7 +41,8 @@ the trail of a feedback report) and keeps the other defaults.
 | `groupingKey` | at most 8 parts of at most 100 characters | each part redacted and cut, empty parts left out, the first 8 kept; none left is no key |
 | `dependency` (`CrashDependency`) | `name` `^[a-z][a-z0-9_.-]{0,47}$`, a service's name and nothing else; `code` `^[A-Za-z0-9]{1,8}$` | an explicit one throws in a debug build; otherwise the dependency is left out and the event sent. One whose name or code a redaction pattern matches (a digit run of ten or more, a UUID, an IPv4 address, a name ending in `bearer`) is left out too |
 | `extra` | below | left out or cut, silently |
-| the whole event | 65,536 bytes (64 KiB) of canonical JSON | the event is `dropped`; a large `extra` is the usual cause |
+| the whole event | 65,536 bytes (64 KiB) of canonical JSON | the event goes without its `diagnostics`, then without its `extra`; still over, it is `dropped` |
+| `diagnostics` (`crashDiagnostics`) | a report's groups, keys and values (below), 4 KiB (4,096 bytes) encoded | a group or value that breaks a rule is left out, the last groups go until the whole fits; `noticebird.dropped_values` counts both |
 
 A breadcrumb that is left out costs only itself: before 0.6.0 one bad action
 (`Route.Push`) dropped the whole crash event.
@@ -134,11 +136,12 @@ pass — pass a safe value instead.
 
 ## Stack frames
 
-`exception.stackTrace` keeps the app's frames only, at most 50, in the VM shape
+`exception.stackTrace` keeps the frames of packages only, the first 50, in the VM shape
 `#<i> <function> (<location>)`; a trace with none is sent as `<no-app-frames>`:
 
 - a VM frame of a package (`#0 Cubit.load (package:app/cubit.dart:42:7)`), with its own
-  number;
+  number. A closure (`Cubit.load.<anonymous closure>`) and a constructor (`new Session`) are
+  frames like any other;
 - a `package:stack_trace` friendly frame (`package:app/cubit.dart 42:7  Cubit.load`);
 - a JavaScript frame of a dart2js build — V8's `at cOy.$0 (https://host/main.dart.js:375562:14)`
   (also anonymous, `async` and `new`) or Firefox's and Safari's
@@ -149,11 +152,21 @@ pass — pass a safe value instead.
   can lead them back to the Dart source. A function whose name is not identifiers and
   `<anonymous>` joined by dots is written `<anonymous>`.
 
-A frame the redaction patterns still match (a name holding an e-mail address, a file
-named like a phone number) is left out, and so is a line over 1000 characters. Of a trace
-only the first 256 KiB are read. Every other frame — the SDK's, the engine's,
+A frame the redaction patterns still match (a name holding an e-mail address, a file named
+like a phone number) is left out. Every other frame — the SDK's, the engine's,
 `canvaskit.js`, `flutter.js`, a browser extension's, another origin's library — is left
-out too. The client cuts the message and the stack trace to the protocol's lengths.
+out too, and so is a line of more than 1,000 characters. Of a trace only the first
+256 KiB are read. The client cuts the message and the stack trace to the protocol's
+lengths.
+
+`exception.appPackages` holds the packages the app declared as its own code
+(`appPackages`), sorted, whether or not the trace names them; without it a report cannot
+say which of the frames are the app's.
+
+Without a `groupingKey` an error is known by its type and the first eight `package:` frames
+whose function has no space in its name: a closure or a constructor does not count, so an
+error keeps the group it had before 0.11.0, which left those frames out. To keep these
+eight, a trace whose first 50 frames hold fewer goes on past the 50 for them alone.
 
 A web (dart2js) event without `package:` frames is deduplicated by its type alone; to
 group such events yourself, pass a `groupingKey` (`SKILL.md`, Capturing).
@@ -173,7 +186,8 @@ type's name instead, and any other type keeps its minified name.
 | breadcrumb message and details | the message redacted and cut to 200 chars, details per entry (above); `recentBreadcrumbs` keeps a step as recorded, its message up to 1000 | detail strings left out |
 | `groupingKey` | each part redacted and cut to 100 chars, empty parts left out, the first 8 kept; none left is no key | the same |
 | `dependency` | as declared, when the protocol takes it | the same |
-| a native crash's trail and `diagnostics` | the trail; `diagnostics` with `nativeCrashDiagnostics` only | neither stored nor sent |
+| `diagnostics` of a Dart error | with `crashDiagnostics` only | not asked for, not sent |
+| a native crash's trail and `diagnostics` | the trail; `diagnostics` with `crashDiagnostics` only | neither stored nor sent |
 | offline store | any | must report `isEncrypted: true` or the config throws |
 
 ## Keys
@@ -238,7 +252,7 @@ start keeps none there; on the web their calls throw, so the start keeps none th
 | Exception class and its sanitized message; an Android abort message (not in `regulatedStrict`) | Tombstone log buffers, process arguments |
 | Hang duration, when the hang a run ended in began, disk-write bytes, when the run last showed a sign of life | Region format, device model beyond `deviceClass`, pid (used on device only), bundle path, TestFlight cohort |
 | The crashed run's app/platform metadata, session id, route template, trail (trail not in `regulatedStrict`) | Identity of any kind; `user`, `extra` |
-| Only with `nativeCrashDiagnostics: true`, never in `regulatedStrict`: the crashed run's groups of `feedbackContextDiagnostics` | The same groups without the setting: they are then not even asked for |
+| Only with `crashDiagnostics: true`, never in `regulatedStrict`: the crashed run's groups of `feedbackContextDiagnostics` | The same groups without the setting: they are then not even asked for |
 
 `diagnostics` of a native crash take the groups, keys and values of a report's
 `diagnostics` (above), within 4 KiB (4,096 bytes) encoded: a group or value that breaks a

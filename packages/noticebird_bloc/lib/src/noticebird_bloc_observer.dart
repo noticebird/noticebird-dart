@@ -1,8 +1,8 @@
 import 'package:bloc/bloc.dart';
 import 'package:noticebird/noticebird.dart';
 
-/// Records the state changes of every bloc and cubit as breadcrumbs, so a
-/// crash report shows them:
+/// Records the state changes and the failures of every bloc and cubit as
+/// breadcrumbs, so a crash report shows what led to it and which bloc failed:
 ///
 /// ```dart
 /// Bloc.observer = NoticebirdBlocObserver();
@@ -16,12 +16,27 @@ import 'package:noticebird/noticebird.dart';
 /// alike, in category `bloc`: the message `CartBloc changed`, the action
 /// `bloc.CartBloc`, the same for every change of that type, and as its
 /// details the types of the `event` (a [Bloc]'s only) and of the new
-/// `state`. A step holds type names, as [BreadcrumbNames.typeName] writes
-/// them and cut to [TypedBreadcrumb.maxDetailStringLength], and what
-/// [details] answers; never an object's text or a value of its own accord.
+/// `state`.
 ///
-/// It reports no errors: [onError] only reaches [observer]. The app reports
-/// a bloc's error itself, once.
+/// Every error a bloc reports is one step too, at level error: the message
+/// `CartBloc failed`, and as its details the types of the `error`, of the
+/// `state` the bloc is in and of the `lastEvent` it received (a [Bloc]'s
+/// only). That event is the last one, not proven to be the cause: a bloc can
+/// handle several at once. The step is there before [observer] gets the
+/// error, so a report the app makes there holds it.
+///
+/// - `addError`, an `emit` that throws and an event handler that throws reach
+///   an observer. A cubit's method that throws by itself does not: it leaves
+///   no step, unless the cubit passes the error to `addError`.
+/// - A bloc that overrides `onError` and reports before it calls
+///   `super.onError` comes first: that report does not hold the step.
+/// - An error that `emit` and then the event handler report is one step.
+///
+/// A step holds type names, as [BreadcrumbNames.typeName] writes them and cut
+/// to [TypedBreadcrumb.maxDetailStringLength], and of a change what [details]
+/// answers; never an object's text or a value of its own accord.
+///
+/// It reports no errors: the app reports a bloc's error itself, once.
 final class NoticebirdBlocObserver extends BlocObserver {
   const NoticebirdBlocObserver({
     this.details,
@@ -33,7 +48,7 @@ final class NoticebirdBlocObserver extends BlocObserver {
   /// The app's own details of a change: of [Bloc] or [Cubit] `bloc`, the
   /// `event` that led to it (`null` for a cubit) and the new `state`. They
   /// come after `event` and `state`, and replace those when they have the
-  /// same name.
+  /// same name. Not asked for a failure.
   ///
   /// What it answers leaves the device by the rules of every breadcrumb's
   /// details ([TypedBreadcrumb.details]): a status, a count, never what a
@@ -52,7 +67,8 @@ final class NoticebirdBlocObserver extends BlocObserver {
   /// It names a type, the same for each of its blocs, and is written as a
   /// type's name is (`Cart bloc` as `Cart_bloc`). When nothing of it is
   /// left, or it throws, the type's own name is used; when nothing is left
-  /// of that either, the step reads `A bloc changed` and has no action.
+  /// of that either, the step reads `A bloc changed` and has no action, or
+  /// `A bloc failed`.
   final String? Function(BlocBase<dynamic> bloc)? nameOf;
 
   /// Whether a bloc is left out of the trail, such as the one of the app's
@@ -61,8 +77,8 @@ final class NoticebirdBlocObserver extends BlocObserver {
   final bool Function(BlocBase<dynamic> bloc)? skip;
 
   /// The app's own observer, which gets every callback as [Bloc.observer]
-  /// would, before a step is recorded; what it throws reaches the bloc, as
-  /// it does without this one.
+  /// would: before the step of a change is recorded, and after that of a
+  /// failure. What it throws reaches the bloc, as it does without this one.
   final BlocObserver? observer;
 
   @override
@@ -73,6 +89,9 @@ final class NoticebirdBlocObserver extends BlocObserver {
 
   @override
   void onEvent(Bloc<dynamic, dynamic> bloc, Object? event) {
+    _factsOf(bloc)
+      ..lastEvent = event?.runtimeType
+      ..lastError = null;
     super.onEvent(bloc, event);
     observer?.onEvent(bloc, event);
   }
@@ -92,11 +111,14 @@ final class NoticebirdBlocObserver extends BlocObserver {
     super.onChange(bloc, change);
     observer?.onChange(bloc, change);
     // A Bloc's change follows its transition, which is recorded.
-    if (bloc is! Bloc) _record(bloc, null, change.nextState);
+    if (bloc is Bloc) return;
+    _facts[bloc]?.lastError = null;
+    _record(bloc, null, change.nextState);
   }
 
   @override
   void onError(BlocBase<dynamic> bloc, Object error, StackTrace stackTrace) {
+    _recordFailure(bloc, error);
     super.onError(bloc, error, stackTrace);
     observer?.onError(bloc, error, stackTrace);
   }
@@ -130,6 +152,28 @@ final class NoticebirdBlocObserver extends BlocObserver {
           if (event != null) 'event': ?_typeName(event),
           'state': ?_typeName(state),
           ..._ownDetails(bloc, event, state),
+        },
+      );
+    } catch (_) {
+      // Reporting must never affect the host application.
+    }
+  }
+
+  void _recordFailure(BlocBase<dynamic> bloc, Object error) {
+    try {
+      final facts = _factsOf(bloc);
+      final id = identityHashCode(error);
+      if (facts.lastError == id) return;
+      facts.lastError = id;
+      if (skip?.call(bloc) ?? false) return;
+      Noticebird.addBreadcrumb(
+        '${_blocName(bloc) ?? 'A bloc'} failed',
+        category: 'bloc',
+        level: BreadcrumbLevel.error,
+        details: {
+          'error': ?_typeName(error),
+          'state': ?_typeName(bloc.state),
+          if (facts.lastEvent case final event?) 'lastEvent': ?_name('$event'),
         },
       );
     } catch (_) {
@@ -172,4 +216,23 @@ final class NoticebirdBlocObserver extends BlocObserver {
         ? name
         : name.substring(0, TypedBreadcrumb.maxDetailStringLength);
   }
+}
+
+/// What a failure's step needs of what came before it, by bloc: outside the
+/// observer, so that stays const, and gone with the bloc.
+final _facts = Expando<_BlocFacts>('noticebird_bloc');
+
+_BlocFacts _factsOf(BlocBase<dynamic> bloc) => _facts[bloc] ??= _BlocFacts();
+
+/// A type and an identity, never the event or the error itself: those can
+/// hold what a user typed, and would be kept alive.
+final class _BlocFacts {
+  /// The type of the last event the bloc received.
+  Type? lastEvent;
+
+  /// The identity of the last error it reported, so the same one reported
+  /// again, by `emit` and then by the event's handler, is one step. Cleared
+  /// by the next event, and by a cubit's next change: the same object after
+  /// that is a new failure.
+  int? lastError;
 }

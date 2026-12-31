@@ -358,7 +358,7 @@ void main() {
   });
 
   test(
-    'an event whose extra takes more than a whole event may is dropped',
+    'an event whose extra takes more than a whole event may goes without it',
     () async {
       final result = await client().captureException(
         StateError('boom'),
@@ -368,8 +368,8 @@ void main() {
         },
       );
 
-      expect(result.outcome, CaptureOutcome.dropped);
-      expect(transport.events, isEmpty);
+      expect(result.outcome, CaptureOutcome.sent);
+      expect(transport.events.single, isNot(contains('extra')));
     },
   );
 }

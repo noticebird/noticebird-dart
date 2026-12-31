@@ -18,6 +18,7 @@ Future<void> main() async {
     apiUrl: CrashHttpTransport.hostedApiUrl,
     publishableKey: 'noticebird_pk_…', // your project's; it can only send
     appName: 'my_app',
+    appPackages: {'my_app'}, // the name in your pubspec.yaml
   );
   runApp(const MyApp());
 }
@@ -26,6 +27,10 @@ Future<void> main() async {
 Noticebird.addBreadcrumb('List opened', category: 'ui');
 await Noticebird.captureException(error, stack, handled: true);
 ```
+
+`appPackages` names the packages that are the app's own code, those of its local
+packages included, so a report points at the first line of a stack that is
+yours, past those of Flutter and of the packages you use.
 
 The start makes the client and attaches it to the `Noticebird` facade,
 installs the global error handlers, keeps what does not
@@ -51,7 +56,7 @@ MaterialApp(
 
 A route is named by its `settings.name` when that is a template
 (`/lists/:listId`; `NoticebirdClient.isRouteTemplate`), else by its kind
-(`MaterialPageRoute`). The rule is one of shape: a path with a query or an
+(`MaterialPageRoute`, `PopupMenuRoute`). The rule is one of shape: a path with a query or an
 id-like segment never passes, a path of words (`/users/jdoe`) does. A router
 that knows its path patterns, or an app that pushes such names, names its
 routes with `describe`.
@@ -102,9 +107,10 @@ The SDK never picks an API by itself.
 | Concern | Options |
 |---|---|
 | Where it sends | `apiUrl` and `publishableKey` (above), `httpClient` (the host's HTTP stack), `uploadCrashes` (`false`: crash events are discarded, feedback is still sent) |
-| What an event carries | `privacyProfile`, `pii`, `shouldCapture`, `dependencyOf` (the service an error is the failure of, as a `CrashDependency`), `breadcrumbBuffer`, `beforeBreadcrumb` (the app's own scrubbing of every breadcrumb; `null` leaves one out) |
+| What an event carries | `appPackages` (above; at most 16, and a wrong name throws in a debug build and is left out in release), `privacyProfile`, `pii`, `shouldCapture`, `dependencyOf` (the service an error is the failure of, as a `CrashDependency`), `breadcrumbBuffer`, `beforeBreadcrumb` (the app's own scrubbing of every breadcrumb; `null` leaves one out) |
 | Feedback | `onFeedbackSettled`, `feedbackContextDiagnostics` (groups of the app's state taken with each report's moment) |
-| Native crashes | `nativeCrashes`: `NativeCrashCapture()` of `noticebird_native`; `nativeCrashDiagnostics` (off by default): the groups of `feedbackContextDiagnostics` with a native crash too, never under `regulatedStrict` |
+| The app's state with a crash | `crashDiagnostics` (off by default): the groups of `feedbackContextDiagnostics` with a Dart error and a native crash too, never under `regulatedStrict`. The callback is then asked in the middle of what failed: answer what is at hand |
+| Native crashes | `nativeCrashes`: `NativeCrashCapture()` of `noticebird_native` |
 | Storage | `crashStore`, `feedbackStore`: the host's own stores in place of the default ones |
 | What it installs | `installErrorHandlers` |
 | Engine | `background` |
@@ -118,7 +124,8 @@ for hangs and detaches the client; the `httpClient` stays the host's. A later `s
 of its own on the same stores: do not use the old `client` after `close()`. A second `start`, also one made
 while the first is starting, answers the first. It throws an `ArgumentError`
 only for an argument no start can work with, such as an `appName` the
-protocol refuses or an unencrypted store under `regulatedStrict`.
+protocol refuses or an unencrypted store under `regulatedStrict`, and in a debug
+build for a name in `appPackages` that is no package's.
 
 ### A background engine
 
@@ -150,8 +157,8 @@ place passes `installErrorHandlers: false` and reports from them with
 ### State management
 
 This package knows no state-management library. For blocs and cubits,
-[`noticebird_bloc`](../noticebird_bloc) records every state change as a
-breadcrumb with one line. With another library an app does so with a few
+[`noticebird_bloc`](../noticebird_bloc) records every state change and every
+failure as a breadcrumb with one line. With another library an app does so with a few
 lines in the observer that library has; see the `noticebird` skill or
 [`docs/integration.md`](../../docs/integration.md) for Riverpod and
 `ChangeNotifier`. `BreadcrumbNames.typeName` names a type the way a

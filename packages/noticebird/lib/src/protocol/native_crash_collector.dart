@@ -94,7 +94,7 @@ final class NativeRunState {
 
   /// The app's diagnostics groups as JSON values, to be kept as they are:
   /// sanitised, and within [CrashEvent.maxDiagnosticsBytes]. Empty unless
-  /// [NoticebirdConfig.nativeCrashDiagnostics], and under
+  /// [NoticebirdConfig.crashDiagnostics], and under
   /// [CrashPrivacyProfile.regulatedStrict].
   final Map<String, Map<String, Object>> diagnostics;
 }

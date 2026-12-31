@@ -7,7 +7,11 @@
   "exception": {
     "type": "SyncRefused",
     "sanitizedMessage": "Refused: 23505 on collections",
-    "stackTrace": "#0 SyncWriter.push (package:app_sync/sync_writer.dart:88:5)"
+    "stackTrace": "#0 SyncWriter.push (package:app_sync/sync_writer.dart:88:5)",
+    "appPackages": [
+      "app_lists",
+      "app_sync"
+    ]
   },
   "app": {
     "name": "justorganize",
@@ -64,5 +68,12 @@
     "name": "database",
     "failure": "unavailable",
     "code": "25P02"
+  },
+  "diagnostics": {
+    "sync": {
+      "pending": 3,
+      "online": false,
+      "lastPullAt": "2026-07-11T10:14:00.000Z"
+    }
   }
 }

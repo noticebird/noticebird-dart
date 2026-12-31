@@ -3,6 +3,7 @@ import 'dart:math';
 import 'package:noticebird_protocol/noticebird_protocol.dart';
 
 import '../feedback/feedback_config.dart';
+import 'app_packages.dart';
 import 'host_platform.dart';
 import 'native_crash_collector.dart';
 
@@ -60,6 +61,7 @@ final class NoticebirdConfig {
   NoticebirdConfig({
     required this.privacyProfile,
     required this.app,
+    Set<String>? appPackages,
     PlatformMetadata? platform,
     String Function()? sessionIdFactory,
     this.maxPendingEvents = 50,
@@ -73,10 +75,11 @@ final class NoticebirdConfig {
     this.shouldCapture,
     this.dependencyOf,
     this.nativeCrashes,
-    this.nativeCrashDiagnostics = false,
+    this.crashDiagnostics = false,
     this.feedback,
     this.locale,
-  }) : platform =
+  }) : appPackages = declaredAppPackages(appPackages),
+       platform =
            platform ?? hostPlatformMetadata(privacyProfile: privacyProfile),
        sessionIdFactory = sessionIdFactory ?? _processSessionIdFactory,
        breadcrumbBuffer = breadcrumbBuffer ?? maxBreadcrumbs {
@@ -133,6 +136,22 @@ final class NoticebirdConfig {
 
   final CrashPrivacyProfile privacyProfile;
   final AppMetadata app;
+
+  /// The Dart packages that are the app's own code: its name in
+  /// `pubspec.yaml`, and those of its local packages. Every event of a Dart
+  /// error names them, so the report points at the first line of its trace
+  /// that is the app's own, past those of the packages it uses.
+  ///
+  /// At most [CrashException.maxAppPackages] names, sorted here. A name that
+  /// is no package's (`package:app/`), one that reads as personal data and one
+  /// past the maximum throws an [ArgumentError] in a debug build, and is left
+  /// out in a release build.
+  ///
+  /// `null` (the default, and what an empty set or one without a good name
+  /// gives) declares none: the report then says that it does not know which
+  /// lines are the app's. There is no other default, since nothing in a running
+  /// app names its packages reliably.
+  final List<String>? appPackages;
 
   /// The platform every event names. Defaults to [hostPlatformMetadata] of
   /// the running platform, under this config's [privacyProfile].
@@ -215,17 +234,31 @@ final class NoticebirdConfig {
   /// [NativeCrashRecord] of each report.
   final NativeCrashCollector? nativeCrashes;
 
-  /// Whether a report of [nativeCrashes] carries the app's own groups,
-  /// `FeedbackConfig.contextDiagnostics` of [feedback], as they were when the
-  /// collector last wrote down the run: at most twice a second as steps are
-  /// recorded or the route changes, and when the app comes to or leaves the
-  /// foreground. They are sanitised as a feedback report's, within
-  /// [CrashEvent.maxDiagnosticsBytes], and kept with the run on the device.
+  /// Whether a crash event carries the app's own groups,
+  /// `FeedbackConfig.contextDiagnostics` of [feedback], sanitised as a
+  /// feedback report's within [CrashEvent.maxDiagnosticsBytes].
+  ///
+  /// - With a Dart error they are the groups as they are when it is captured.
+  ///   The callback is asked within the `captureException` that reports it,
+  ///   once for each event that goes: not for an error [shouldCapture] declines,
+  ///   a repeat within [deduplicationWindow] or a client without a transport,
+  ///   nor for the steps of a live debug session. The rest of the event is made
+  ///   before it: a step it records goes with the next one. That can be in the
+  ///   middle of the code that failed, a build or a layout, on the main thread:
+  ///   it answers what is at hand, and changes nothing.
+  /// - With a report of [nativeCrashes] they are the groups as they were when
+  ///   the collector last wrote down the run: at most twice a second as steps
+  ///   are recorded or the route changes, and when the app comes to or leaves
+  ///   the foreground. They are kept with the run on the device.
+  ///
+  /// The callback never costs a report. One that throws gives that event no
+  /// groups, one that is slow holds the event up, and an error it reports itself
+  /// goes without them.
   ///
   /// `false` (the default) neither asks for them nor keeps or sends them, those
   /// an earlier run kept included. Never under
   /// [CrashPrivacyProfile.regulatedStrict], whatever this says.
-  final bool nativeCrashDiagnostics;
+  final bool crashDiagnostics;
 
   /// How user feedback is delivered, from `package:noticebird/feedback.dart`;
   /// `null` (the default) is off, and `NoticebirdClient.captureFeedback`

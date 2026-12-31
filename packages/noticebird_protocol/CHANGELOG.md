@@ -23,7 +23,11 @@ Changes:
 
 - `CrashEvent.schemaVersion` is 8, and `CrashEvent.diagnostics` holds the
   app's own diagnostics groups, at most `CrashEvent.maxDiagnosticsBytes`
-  (4 KiB) encoded, only on an event with a `native` block.
+  (4 KiB) encoded.
+- `CrashException.appPackages` holds the Dart packages that are the app's own
+  code: 1 to `CrashException.maxAppPackages` (16) names by
+  `CrashException.appPackagePattern`, each once and sorted, and absent when the
+  app declared none. Refused on an event with a `native` block.
 - `NativeCrashInfo` says how a run ended: `lastAliveAt`, the last moment the
   app is known to have lived; `occurredAtEstimated`, for a MetricKit report
   whose time is a rough one; `termination` (`NativeTermination`: a

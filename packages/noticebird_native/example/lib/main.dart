@@ -19,6 +19,7 @@ Future<void> main() async {
     apiUrl: CrashHttpTransport.hostedApiUrl,
     publishableKey: 'noticebird_pk_example00000000000000000', // your project's
     appName: 'my_app',
+    appPackages: {'my_app'}, // the name in your pubspec.yaml
     nativeCrashes: NativeCrashCapture(),
   );
   Bloc.observer = NoticebirdBlocObserver(); // before the first bloc is made

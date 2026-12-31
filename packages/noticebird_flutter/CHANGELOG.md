@@ -3,10 +3,17 @@
 Moves with `noticebird` 0.11.0 and `noticebird_protocol` 0.11.0: crash events
 are of schema 8, which only a platform that reads it accepts.
 
-- `NoticebirdFlutter.start(nativeCrashDiagnostics: true)` sends the groups of
-  `feedbackContextDiagnostics` with a native crash too, as the crashed run last
-  had them: no second callback. Off by default, never under `regulatedStrict`
-  (`NoticebirdConfig.nativeCrashDiagnostics`).
+- `NoticebirdFlutter.start(appPackages: {'my_app'})` names the Dart packages that
+  are the app's own code, so a report of a Dart error points at its first line there
+  (`NoticebirdConfig.appPackages`).
+- `NoticebirdFlutter.start(crashDiagnostics: true)` sends the groups of
+  `feedbackContextDiagnostics` with a crash event too: with a Dart error as they
+  are when it is captured, with a native crash as the crashed run last had them.
+  No second callback. Off by default, never under `regulatedStrict`
+  (`NoticebirdConfig.crashDiagnostics`).
+- `NoticebirdNavigatorObserver` names a route of a private class without its
+  leading `_` (`_PageBasedMaterialPageRoute`, `_PopupMenuRoute`). Until now such a
+  step lost its `route`, so the trail did not say which screen was shown.
 - `close()` stops the native capture's watch for hangs too. A native crash after
   it is still reported by a later start.
 - Breaking, through what this package re-exports, and only for a host that uses

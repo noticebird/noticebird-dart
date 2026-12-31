@@ -16,7 +16,16 @@ const v8Exception = CrashException(
   type: 'SyncRefused',
   sanitizedMessage: 'Refused: 23505 on collections',
   stackTrace: '#0 SyncWriter.push (package:app_sync/sync_writer.dart:88:5)',
+  appPackages: ['app_lists', 'app_sync'],
 );
+
+const v8Diagnostics = {
+  'sync': {
+    'pending': DiagnosticScalar(3),
+    'online': DiagnosticScalar(false),
+    'lastPullAt': DiagnosticTimestamp('2026-07-11T10:14:00.000Z'),
+  },
+};
 
 const v8App = AppMetadata(
   name: 'justorganize',
@@ -80,7 +89,7 @@ CrashEvent v8Event({
     failure: DependencyFailure.unavailable,
     code: '25P02',
   ),
-  Map<String, Map<String, DiagnosticValue>>? diagnostics,
+  Map<String, Map<String, DiagnosticValue>>? diagnostics = v8Diagnostics,
 }) => CrashEvent(
   eventId: eventId,
   occurredAt: DateTime.utc(2026, 7, 11, 10, 15),

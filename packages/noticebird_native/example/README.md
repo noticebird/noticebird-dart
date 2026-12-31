@@ -4,8 +4,9 @@ The example app of `noticebird_native`: deliberate native crashes and hangs, on
 [the shortest path](../../../docs/integration.md#the-shortest-path) of the
 integration guide. The marked regions of `lib/main.dart` are the guide's own
 code, and `test/shortest_path_test.dart` fails when one changes without the
-other. The same test ends a run in the loop below and checks the event the next
-start sends.
+other. So `appPackages` names `my_app` there: to see a Dart error point at a
+line of the lab, put `noticebird_native_example` in its place. The same test
+ends a run in the loop below and checks the event the next start sends.
 
 ## Run
 
