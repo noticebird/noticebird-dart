@@ -1,4 +1,7 @@
 <manifest xmlns:android="http://schemas.android.com/apk/res/android">
+    <!-- A release build sends its reports too: Flutter puts this in the debug
+         and profile manifests alone. -->
+    <uses-permission android:name="android.permission.INTERNET"/>
     <application
         android:label="noticebird_native_example"
         android:name="${applicationName}"
