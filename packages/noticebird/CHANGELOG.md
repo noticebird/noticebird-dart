@@ -10,6 +10,12 @@
 - Breaking for an own `NativeCrashCollector`: `update` takes a function that
   answers the `NativeRunState`, which the collector calls when it writes. The
   trail is no longer made anew for every breadcrumb.
+- `BreadcrumbNames.typeName` gives a name the client's redaction leaves
+  alone: a type that ends in a credential word gets a `_` (`RefreshToken` →
+  `RefreshToken_`) and a run of ten or more digits is cut to nine. Until now
+  such a name cost the step its action, its detail or a part of its message.
+  A name that starts with `$` starts at its first letter (`$ProfileState` →
+  `ProfileState`), where it was `_ProfileState`, which no detail takes.
 
 ## 0.10.1
 

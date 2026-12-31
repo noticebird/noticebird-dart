@@ -32,6 +32,8 @@ This workspace contains the Noticebird packages:
   offline stores and their delivery;
 - `packages/noticebird` — the pure-Dart client it starts: capture,
   breadcrumbs, identity, the offline queues and user feedback;
+- `packages/noticebird_bloc` — an optional add-on, pure Dart: the state
+  changes of an app's blocs and cubits as breadcrumbs, with one line;
 - `packages/noticebird_protocol` — the pure-Dart, versioned event protocol it
   writes;
 - `packages/noticebird_native` — an optional add-on plugin that delivers the
@@ -45,9 +47,10 @@ READMEs. An AI coding agent integrating the SDK can use the
 ## Checks
 
 Run `fvm flutter pub get` from the workspace root, then the Dart tests in
-`packages/noticebird_protocol` and `packages/noticebird`, and the Flutter
-tests in `packages/noticebird_flutter`, `packages/noticebird_native` and
-their examples. The native collectors have their own tests: `swift test` in
+`packages/noticebird_protocol`, `packages/noticebird` and
+`packages/noticebird_bloc`, and the Flutter tests in
+`packages/noticebird_flutter`, `packages/noticebird_native` and their
+examples. The native collectors have their own tests: `swift test` in
 `packages/noticebird_native/ios/noticebird_native/NativeCrashNormalizer` and
 `./gradlew :noticebird_native:testDebugUnitTest` in
 `packages/noticebird_native/example/android`. [`CONTRIBUTING.md`](CONTRIBUTING.md)

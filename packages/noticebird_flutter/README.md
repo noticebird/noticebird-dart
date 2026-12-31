@@ -78,8 +78,8 @@ final outcome = await Noticebird.captureFeedback(
 );
 ```
 
-Leave the sheet's own state out of the trail (an observer the app writes
-skips it), so the user's typing does not push out the steps that led to the
+Leave the sheet's own state out of the trail (`NoticebirdBlocObserver`'s
+`skip`, or a condition in the app's own observer), so the user's typing does not push out the steps that led to the
 report.
 
 `captureFeedback` never throws in a release build (in a debug build, input
@@ -148,11 +148,13 @@ place passes `installErrorHandlers: false` and reports from them with
 
 ### State management
 
-The SDK knows no state-management library. An app turns its own state
-changes into breadcrumbs with a few lines in the observer its library has;
-see the `noticebird` skill or [`docs/integration.md`](../../docs/integration.md)
-for bloc, Riverpod and `ChangeNotifier`. `BreadcrumbNames.typeName` names a
-type the way a breadcrumb does, never by an object's text.
+This package knows no state-management library. For blocs and cubits,
+[`noticebird_bloc`](../noticebird_bloc) records every state change as a
+breadcrumb with one line. With another library an app does so with a few
+lines in the observer that library has; see the `noticebird` skill or
+[`docs/integration.md`](../../docs/integration.md) for Riverpod and
+`ChangeNotifier`. `BreadcrumbNames.typeName` names a type the way a
+breadcrumb does, never by an object's text.
 
 ## On the web and under `regulatedStrict`
 
