@@ -85,8 +85,9 @@ project in Noticebird. It is no secret: it can only send.
 `appPackages` says which lines of a stack are yours. Give the `name:` of your
 `pubspec.yaml`, and those of the packages in your own repository
 (`{'my_app', 'my_app_ui'}`). A report then points past the lines of Flutter and
-of the packages you use at the first one of your own code. Without it, a report
-says that it does not know which lines are yours.
+of the packages you use at the first one of your own code: its function, file and
+line, or without the line where the Dart VM gives none. Without `appPackages`, a
+report says that it does not know which lines are yours.
 
 Then add the observer to your `MaterialApp`, or to the `observers` of your
 router:
@@ -526,7 +527,9 @@ limits are in the skill's
 what it can repair it repairs — a value cut, a tag, a breadcrumb or an
 `extra` key left out — and an event it cannot write, such as one with a
 session id the protocol refuses, is `dropped` on the device. One over 64 KiB goes
-without its `diagnostics`, and when that is not enough without its `extra` too.
+without its `diagnostics` when that is enough, else without its `extra`, else
+without both, and says so in its `diagnostics` (`noticebird.diagnostics_dropped`,
+`noticebird.extra_dropped`).
 
 ### One report per failure
 
@@ -1109,13 +1112,17 @@ await NoticebirdFlutter.start(
   no `setState`, no event to a bloc, no query. It never costs the report. One that
   throws costs the groups of that moment, one that is slow holds the report up, a
   step it records goes with the next event, and an error it reports itself goes
-  without groups.
+  without groups. The same holds for work it leaves behind: an error nothing
+  catches there is reported without groups, and does not reach your own handler.
 - **At most 4 KiB**, a quarter of a feedback report's room: the last groups go
   first, so give the ones that matter for a crash first. The group `noticebird`
-  counts what was left out (`dropped_values`), as in a report.
+  counts what was left out (`dropped_values`), as in a report. It also says what an
+  event over 64 KiB goes without (`diagnostics_dropped`, `extra_dropped`), the only
+  thing an event has in its `diagnostics` without this setting.
 - **Never under `regulatedStrict`**: the callback is not asked for it and nothing
-  is stored or sent. A project whose own profile is `regulatedStrict` refuses an
-  event with diagnostics, so give the start that profile too.
+  is stored or sent, and with no `extra` either there is nothing to note. A
+  project whose own profile is `regulatedStrict` refuses an event with
+  diagnostics, so give the start that profile too.
 - **Turning it off** also holds for the runs before: what an earlier run stored
   is not sent, and is deleted with that run. Only an event that was already made
   and is waiting to be sent goes as it is.

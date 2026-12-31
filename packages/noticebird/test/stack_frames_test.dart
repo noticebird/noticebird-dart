@@ -88,6 +88,79 @@ void main() {
     );
   });
 
+  test('a frame without a line is kept without one', () async {
+    expect(
+      await sent(
+        StackTrace.fromString(
+          '#0      SessionRepository.open (package:x/zy.dart)\n'
+          '#1      Session.start.<anonymous closure> (package:x/zy.dart)\n'
+          '#2      _Future._complete (dart:async/future_impl.dart)\n'
+          'package:x/src/a.dart        Foo.sf\n'
+          'package:x/src/a.dart 12:5   Foo.bar',
+        ),
+      ),
+      '#0 SessionRepository.open (package:x/zy.dart)\n'
+      '#1 Session.start.<anonymous closure> (package:x/zy.dart)\n'
+      '#2 Foo.sf (package:x/src/a.dart)\n'
+      '#3 Foo.bar (package:x/src/a.dart:12:5)',
+    );
+  });
+
+  // The names the VM gives, as it prints them.
+  const members = [
+    'Foo.bar=',
+    'title=',
+    'Foo.[]=',
+    'Foo.[]',
+    'Foo.==',
+    'Foo.unary-',
+    'Foo.~/',
+    'Foo.<',
+    'Foo.<<',
+    'Foo.>=',
+    'Foo.m.inner',
+    'Ext.[]',
+    'Ext.es=',
+    '_extension#1.anon',
+    'new Foo.named',
+  ];
+
+  test('every member is kept, in a VM trace and in a friendly one', () async {
+    final frames = [
+      for (final (i, member) in members.indexed)
+        '#$i $member (package:app/a.dart:${i + 1}:2)',
+    ].join('\n');
+    expect(await sent(StackTrace.fromString(frames)), frames);
+    expect(
+      await sent(
+        StackTrace.fromString(
+          [
+            for (final (i, member) in members.indexed)
+              'package:app/a.dart ${i + 1}:2  $member',
+          ].join('\n'),
+        ),
+      ),
+      frames,
+    );
+  });
+
+  test('a setter of a credential or a health value is kept', () async {
+    expect(
+      await sent(
+        StackTrace.fromString(
+          '#0      AuthBloc.token= (package:app/a.dart:1:2)\n'
+          '#1      Session.password= (package:app/a.dart:3)\n'
+          '#2      Session.refreshToken= (package:app/a.dart)\n'
+          'package:app/a.dart 5:6  Watch.heartRate=',
+        ),
+      ),
+      '#0 AuthBloc.token_= (package:app/a.dart:1:2)\n'
+      '#1 Session.password_= (package:app/a.dart:3)\n'
+      '#2 Session.refreshToken_= (package:app/a.dart)\n'
+      '#3 Watch.heartRate_= (package:app/a.dart:5:6)',
+    );
+  });
+
   test('a name with a credential word keeps its words', () async {
     expect(
       await sent(
@@ -133,6 +206,19 @@ void main() {
       ...List.filled(50, closure),
       for (var i = 0; i < 8; i++) 'Step$i.run',
     ]);
+    // A frame that is no package's is not grouped by either.
+    expect(
+      (await sent(
+        StackTrace.fromString(
+          [
+            for (var i = 0; i < 60; i++)
+              'at a$i.b (https://host/main.dart.js:${i + 1}:7)',
+            stack(0, 20),
+          ].join('\n'),
+        ),
+      )).split('\n'),
+      hasLength(50 + 8),
+    );
     expect(await functions(45, 20), [
       ...List.filled(45, closure),
       for (var i = 0; i < 8; i++) 'Step$i.run',
@@ -147,6 +233,8 @@ void main() {
           '#1      new Jane Doe (package:app/a.dart:1:2)\n'
           '#2      A.b closure> (package:app/a.dart:1:2)\n'
           'package:app/a.dart 1:2  Jane Doe\n'
+          'package:app/a.dart is missing\n'
+          'package:app/a.dart missing\n'
           '#3      A.b (package:app/a.dart:1:2)',
         ),
       ),
@@ -169,6 +257,8 @@ void main() {
           '#0 a${closure * (times ~/ closure.length)} (package:app/a.dart',
           'package:app/a.dart 1:2 new ${'a.' * times} b',
           'package:app/a.dart 1:2 ${'new ' * times}',
+          '#0 a ${'(package:a' * (times ~/ 10)})',
+          'package:app/a.dart${' ' * times}',
         ].join('\n'),
       );
       final watch = Stopwatch()..start();

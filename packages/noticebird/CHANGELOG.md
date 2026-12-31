@@ -9,13 +9,21 @@ before 0.11.0 is meant for release use.
   event of a Dart error names them, so a report points at the first line of the
   app's own code. A wrong name throws in a debug build and is left out in a
   release build.
-- The closures and constructors in a trace are kept
-  (`AuthBloc._onLogin.<anonymous closure>`, `new Session`). Until now a frame whose
-  function has a space in its name was left out, and with it often the line that
-  failed. They do not count for the deduplication, and a trace that holds many of
-  them can go past its 50 frames for the eight that do.
-- An event over 64 KiB goes without its `diagnostics`, and when that is not enough
-  without its `extra`, where it was dropped.
+- More frames of a trace are kept: closures and constructors
+  (`AuthBloc._onLogin.<anonymous closure>`, `new Session`), and frames for which
+  the Dart VM gives no line number (`Session.open (package:app/session.dart)`).
+  Until now they were left out, and with them often the place that failed. They do
+  not count for the deduplication, and a trace that holds many of them can go past
+  its 50 frames for the eight that do.
+- Setters and operators (`Cart.total=`, `Cart.[]=`) in a trace that
+  `package:stack_trace` wrote are kept too, and in any trace a setter named after a
+  credential or a health value, written `AuthBloc.token_=`. These do count: an
+  error with one among its first frames can become a new issue. That is rare.
+- An event over 64 KiB, which was dropped, goes without its `diagnostics` when that
+  is enough, else without its `extra`, else without both. Its diagnostics say what
+  went: `noticebird.diagnostics_dropped` and `noticebird.extra_dropped`. The
+  event of an app without `crashDiagnostics` can hold that note, and nothing else
+  there.
 - A native crash carries the trail of its whole run: a step an earlier sent
   event carried stays in it. Until now every sent event emptied the trail the
   collector kept, so a crash after a handled error arrived without the steps
@@ -59,8 +67,10 @@ before 0.11.0 is meant for release use.
   crash as its run last had them. The callback is then also asked inside the
   `captureException` of each event that goes, and, with a native capture, each time
   the run state is written, at most twice a second and at a change between
-  foreground and background. Never under `regulatedStrict`,
-  and not for the runs before it either once it is turned off.
+  foreground and background. An error that work it leaves behind does not catch is
+  then reported by the client, without groups, and does not reach the app's own
+  handler. Never under `regulatedStrict`, and not for the runs before it either
+  once it is turned off.
 - For an own `NativeCrashCollector`: `NativeCrashRecord.termination` and
   `mainThreadHang`, `NativeRecordedRun.aliveAt`,
   `NativeEngineRecord.startedAt` and `updatedAt`, `NativeRunState.diagnostics` and

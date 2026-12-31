@@ -236,8 +236,10 @@ leaves it. Pass it as a feedback report's `relatedEventId`.
 The platform checks every crash event again when it arrives and refuses one that is
 invalid. The client writes each event by the protocol's rules, the limits in
 `reference/privacy-and-limits.md`: what it can repair it repairs (a value cut, a breadcrumb
-or an `extra` key left out; an event over 64 KiB goes without its `diagnostics`, then
-without its `extra`), and an event it cannot write is `dropped` on the device.
+or an `extra` key left out; an event over 64 KiB goes without its `diagnostics` when that is
+enough, else without its `extra`, else without both, and says so in
+`diagnostics.noticebird`: `diagnostics_dropped`, `extra_dropped`), and an event it cannot
+write is `dropped` on the device.
 
 ### The app's state with an error
 
@@ -255,7 +257,8 @@ crashes*). There is no second callback.
   query), and never create a service in it.
 - It never costs the report: one that throws gives no groups, one that is slow holds the
   report up, a step it records goes with the next event, and an error it reports itself goes
-  without groups.
+  without groups. So does an error that work it left behind reports or does not catch; the
+  latter is reported by the client and does not reach the app's own handler.
 - Never under `regulatedStrict`; a project with that profile refuses such an event, so give
   the start that profile too.
 
@@ -899,6 +902,7 @@ Native capture: implement `NativeCrashCollector` with a fake that emits
 | Breadcrumbs missing from an event | A previous event carried them, a chatty state holder pushed them out (leave it out: `NoticebirdBlocObserver`'s `skip`, or your own observer), or the step went over the event's 16 KiB of breadcrumbs (the oldest go first). An action or category the protocol refuses (`Route.Push`) costs only that field, never the step. |
 | A breadcrumb detail vanished | Its name names a credential, a health measure or an identity (`password`, `heartRate`, `userId`), it reads as one together with its value, it is no detail value (a space, a nested map, a number past 2^53), it is past the 16th, the step went over 512 bytes, or it is a string under `regulatedStrict`. |
 | The start throws | Deliberate: an unencrypted store under `regulatedStrict`, an `appName` the protocol refuses, or a cap outside its range; in a debug build also a name in `appPackages` that is no package's. |
+| An event has no `extra`, or a `noticebird` group although `crashDiagnostics` is off | It was over 64 KiB; `extra_dropped` and `diagnostics_dropped` in that group say what went. Send less in `extra`. |
 | A report's diagnostics or screenshot are missing | Left out by the sanitising; its `noticebird` group says what (`dropped_values`, `screenshot_dropped`). |
 | `FeedbackConfig` or `FeedbackKind` is not found | They are in `package:noticebird_flutter/feedback.dart`, not the main library. |
 | Feedback is `FeedbackRejected(noStore)` offline | No feedback store: on the web, under `regulatedStrict` or in a `background` start without one of your own. |

@@ -30,7 +30,9 @@ import 'package:noticebird/noticebird.dart';
 ///   no step, unless the cubit passes the error to `addError`.
 /// - A bloc that overrides `onError` and reports before it calls
 ///   `super.onError` comes first: that report does not hold the step.
-/// - An error that `emit` and then the event handler report is one step.
+/// - One failure reported twice is one step: an error that `emit` reports and
+///   the event handler after it, with the same stack trace. An error that comes
+///   back is a new step, also when it is the same `const` or enum value.
 ///
 /// A step holds type names, as [BreadcrumbNames.typeName] writes them and cut
 /// to [TypedBreadcrumb.maxDetailStringLength], and of a change what [details]
@@ -89,9 +91,7 @@ final class NoticebirdBlocObserver extends BlocObserver {
 
   @override
   void onEvent(Bloc<dynamic, dynamic> bloc, Object? event) {
-    _factsOf(bloc)
-      ..lastEvent = event?.runtimeType
-      ..lastError = null;
+    _factsOf(bloc).lastEvent = event?.runtimeType;
     super.onEvent(bloc, event);
     observer?.onEvent(bloc, event);
   }
@@ -111,14 +111,12 @@ final class NoticebirdBlocObserver extends BlocObserver {
     super.onChange(bloc, change);
     observer?.onChange(bloc, change);
     // A Bloc's change follows its transition, which is recorded.
-    if (bloc is Bloc) return;
-    _facts[bloc]?.lastError = null;
-    _record(bloc, null, change.nextState);
+    if (bloc is! Bloc) _record(bloc, null, change.nextState);
   }
 
   @override
   void onError(BlocBase<dynamic> bloc, Object error, StackTrace stackTrace) {
-    _recordFailure(bloc, error);
+    _recordFailure(bloc, error, stackTrace);
     super.onError(bloc, error, stackTrace);
     observer?.onError(bloc, error, stackTrace);
   }
@@ -159,12 +157,14 @@ final class NoticebirdBlocObserver extends BlocObserver {
     }
   }
 
-  void _recordFailure(BlocBase<dynamic> bloc, Object error) {
+  void _recordFailure(
+    BlocBase<dynamic> bloc,
+    Object error,
+    StackTrace stackTrace,
+  ) {
     try {
       final facts = _factsOf(bloc);
-      final id = identityHashCode(error);
-      if (facts.lastError == id) return;
-      facts.lastError = id;
+      if (facts.isRepeat(error, stackTrace)) return;
       if (skip?.call(bloc) ?? false) return;
       Noticebird.addBreadcrumb(
         '${_blocName(bloc) ?? 'A bloc'} failed',
@@ -224,15 +224,24 @@ final _facts = Expando<_BlocFacts>('noticebird_bloc');
 
 _BlocFacts _factsOf(BlocBase<dynamic> bloc) => _facts[bloc] ??= _BlocFacts();
 
-/// A type and an identity, never the event or the error itself: those can
-/// hold what a user typed, and would be kept alive.
+/// Types and identities, never the event or the error itself: those can hold
+/// what a user typed, and would be kept alive.
 final class _BlocFacts {
   /// The type of the last event the bloc received.
   Type? lastEvent;
 
-  /// The identity of the last error it reported, so the same one reported
-  /// again, by `emit` and then by the event's handler, is one step. Cleared
-  /// by the next event, and by a cubit's next change: the same object after
-  /// that is a new failure.
-  int? lastError;
+  /// The identity of each error the bloc reported, by its stack trace.
+  final _reported = Expando<int>();
+
+  /// Whether the bloc reported [error] with [stackTrace] before: the very same
+  /// objects, as a `rethrow` passes them on. The trace tells a failure from the
+  /// next one with the same `const` error; [StackTrace.empty], one object for
+  /// all, tells nothing.
+  bool isRepeat(Object error, StackTrace stackTrace) {
+    if (identical(stackTrace, StackTrace.empty)) return false;
+    final id = identityHashCode(error);
+    if (_reported[stackTrace] == id) return true;
+    _reported[stackTrace] = id;
+    return false;
+  }
 }

@@ -41,7 +41,7 @@ the trail of a feedback report) and keeps the other defaults.
 | `groupingKey` | at most 8 parts of at most 100 characters | each part redacted and cut, empty parts left out, the first 8 kept; none left is no key |
 | `dependency` (`CrashDependency`) | `name` `^[a-z][a-z0-9_.-]{0,47}$`, a service's name and nothing else; `code` `^[A-Za-z0-9]{1,8}$` | an explicit one throws in a debug build; otherwise the dependency is left out and the event sent. One whose name or code a redaction pattern matches (a digit run of ten or more, a UUID, an IPv4 address, a name ending in `bearer`) is left out too |
 | `extra` | below | left out or cut, silently |
-| the whole event | 65,536 bytes (64 KiB) of canonical JSON | the event goes without its `diagnostics`, then without its `extra`; still over, it is `dropped` |
+| the whole event | 65,536 bytes (64 KiB) of canonical JSON | the event goes without its `diagnostics` when that is enough, else without its `extra`, else without both, and the note group `noticebird` says so (`diagnostics_dropped`, `extra_dropped`, each `too_large`), also without `crashDiagnostics`; still over, it is `dropped` |
 | `diagnostics` (`crashDiagnostics`) | a report's groups, keys and values (below), 4 KiB (4,096 bytes) encoded | a group or value that breaks a rule is left out, the last groups go until the whole fits; `noticebird.dropped_values` counts both |
 
 A breadcrumb that is left out costs only itself: before 0.6.0 one bad action
@@ -140,8 +140,9 @@ it is set, then cut to its 200 characters.
 
 A function name in a stack frame is respelled rather than redacted, so it keeps its
 words: a long digit run is cut, and a name that would read as a secret or an address
-changes a separator (`AuthHeader.bearer_`, `Codec.1_2_3_4`). A native symbol also loses
-its compiler hash suffixes (`.__uniq.…`, `.llvm.…`), which change with every build.
+changes a separator (`AuthHeader.bearer_`, `AuthBloc.token_=`, `Codec.1_2_3_4`). A native
+symbol also loses its compiler hash suffixes (`.__uniq.…`, `.llvm.…`), which change with
+every build.
 
 Redaction is a safety net, not a design. Do not rely on it to scrub a value you chose to
 pass — pass a safe value instead.
@@ -152,9 +153,11 @@ pass — pass a safe value instead.
 `#<i> <function> (<location>)`; a trace with none is sent as `<no-app-frames>`:
 
 - a VM frame of a package (`#0 Cubit.load (package:app/cubit.dart:42:7)`), with its own
-  number. A closure (`Cubit.load.<anonymous closure>`) and a constructor (`new Session`) are
-  frames like any other;
-- a `package:stack_trace` friendly frame (`package:app/cubit.dart 42:7  Cubit.load`);
+  number. A closure (`Cubit.load.<anonymous closure>`), a constructor (`new Session`), a
+  setter or operator (`Cubit.mode=`, `Cart.[]`) and a frame the VM gives no line for
+  (`(package:app/cubit.dart)`) are frames like any other;
+- a `package:stack_trace` friendly frame (`package:app/cubit.dart 42:7  Cubit.load`), by the
+  same rules;
 - a JavaScript frame of a dart2js build — V8's `at cOy.$0 (https://host/main.dart.js:375562:14)`
   (also anonymous, `async` and `new`) or Firefox's and Safari's
   `cOy.$0@https://host/main.dart.js:375562:14` — in a script named `<name>.dart.js` or
@@ -176,9 +179,11 @@ lengths.
 say which of the frames are the app's.
 
 Without a `groupingKey` an error is known by its type and the first eight `package:` frames
-whose function has no space in its name: a closure or a constructor does not count, so an
-error keeps the group it had before 0.11.0, which left those frames out. To keep these
-eight, a trace whose first 50 frames hold fewer goes on past the 50 for them alone.
+with a line number and a function without a space in its name: a closure, a constructor or a
+frame without a line does not count, so an error keeps the group it had before 0.11.0, which
+left those frames out. (An error with a setter or an operator among them can have a new
+group: some of those were left out too.) To keep these eight, a trace whose first 50 frames
+hold fewer goes on past the 50 for them alone.
 
 A web (dart2js) event without `package:` frames is deduplicated by its type alone; to
 group such events yourself, pass a `groupingKey` (`SKILL.md`, Capturing).
@@ -198,7 +203,7 @@ type's name instead, and any other type keeps its minified name.
 | breadcrumb message and details | the message redacted and cut to 200 chars, details per entry (above); `recentBreadcrumbs` keeps a step as recorded, its message up to 1000 | detail strings left out |
 | `groupingKey` | each part redacted and cut to 100 chars, empty parts left out, the first 8 kept; none left is no key | the same |
 | `dependency` | as declared, when the protocol takes it | the same |
-| `diagnostics` of a Dart error | with `crashDiagnostics` only | not asked for, not sent |
+| `diagnostics` of a Dart error | the app's groups with `crashDiagnostics` only; without it at most the client's note of what an event over 64 KiB goes without | not asked for, not sent |
 | a native crash's trail and `diagnostics` | the trail; `diagnostics` with `crashDiagnostics` only | neither stored nor sent |
 | offline store | any | must report `isEncrypted: true` or the config throws |
 

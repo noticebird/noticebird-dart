@@ -3,7 +3,7 @@ import 'dart:convert';
 import 'package:noticebird_protocol/noticebird_protocol.dart';
 
 /// The name of the diagnostics group in which the client notes what it left
-/// out of a feedback report or a native crash ([sanitizeDiagnostics]). A
+/// out of a feedback report or a crash event ([sanitizeDiagnostics]). A
 /// host's group of that name is left out.
 const clientNoteGroup = 'noticebird';
 
@@ -11,7 +11,7 @@ const clientNoteGroup = 'noticebird';
 const _droppedValues = 'dropped_values';
 
 /// [context] and then [host], the diagnostics groups of a feedback report or
-/// a native crash, as values it takes within [maxBytes], with what was left
+/// a crash event, as values it takes within [maxBytes], with what was left
 /// out noted in the group [clientNoteGroup] together with [notes].
 ///
 /// Nothing a host passes refuses a report; what the report's rules refuse
@@ -116,23 +116,39 @@ Map<String, Map<String, DiagnosticValue>> sanitizeDiagnostics({
   }
 }
 
-/// [stored], the groups [sanitizeDiagnostics] made and a collector kept, as
-/// the values a native crash takes, by the same rules again: what does not
-/// pass is left out and counted with what was left out then.
+/// [stored], the groups [sanitizeDiagnostics] made, as the values a crash
+/// event takes, by the same rules again: what does not pass is left out and
+/// counted with what was left out then. A collector kept them, or the event
+/// was too large with them.
+///
+/// [tooLarge] is what such an event goes without: its groups
+/// (`diagnostics_dropped` in the note, their values counted) and its `extra`
+/// (`extra_dropped`).
 Map<String, Map<String, DiagnosticValue>> restoreDiagnostics(
   Map<String, Map<String, Object?>> stored, {
+  ({bool diagnostics, bool extra}) tooLarge = (
+    diagnostics: false,
+    extra: false,
+  ),
   required int maxBytes,
-}) => sanitizeDiagnostics(
-  host: {
-    for (final MapEntry(key: name, value: group) in stored.entries)
-      if (name != clientNoteGroup) name: group,
-  },
-  droppedBefore: switch (stored[clientNoteGroup]?[_droppedValues]) {
+}) {
+  final groups = {...stored}..remove(clientNoteGroup);
+  final droppedBefore = switch (stored[clientNoteGroup]?[_droppedValues]) {
     final int count when count > 0 => count,
     _ => 0,
-  },
-  maxBytes: maxBytes,
-);
+  };
+  return sanitizeDiagnostics(
+    host: tooLarge.diagnostics ? const {} : groups,
+    notes: {
+      if (tooLarge.extra) 'extra_dropped': 'too_large',
+      if (tooLarge.diagnostics) 'diagnostics_dropped': 'too_large',
+    },
+    droppedBefore: tooLarge.diagnostics
+        ? groups.values.fold(droppedBefore, (sum, group) => sum + group.length)
+        : droppedBefore,
+    maxBytes: maxBytes,
+  );
+}
 
 /// [value] under [key] of the group [name] as a value the report takes, or
 /// `null` when it takes none.

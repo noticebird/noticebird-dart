@@ -252,12 +252,18 @@ final class NoticebirdConfig {
   ///   the foreground. They are kept with the run on the device.
   ///
   /// The callback never costs a report. One that throws gives that event no
-  /// groups, one that is slow holds the event up, and an error it reports itself
-  /// goes without them.
+  /// groups, one that is slow holds the event up, and an error it reports
+  /// itself, or that work it left behind reports or does not catch, goes without
+  /// them.
   ///
   /// `false` (the default) neither asks for them nor keeps or sends them, those
   /// an earlier run kept included. Never under
   /// [CrashPrivacyProfile.regulatedStrict], whatever this says.
+  ///
+  /// The client's own note is no group of the app's: an event that was too large
+  /// ([CrashEvent.maxEncodedBytes]) says what it goes without in the group
+  /// `noticebird` (`extra_dropped`, `diagnostics_dropped`), whatever this says.
+  /// Under `regulatedStrict` an event has nothing to leave out, and no note.
   final bool crashDiagnostics;
 
   /// How user feedback is delivered, from `package:noticebird/feedback.dart`;

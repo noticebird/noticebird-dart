@@ -139,14 +139,18 @@ String? sanitizeRouteTemplate(String route) => route.startsWith('/')
 /// the frame's location, `Session.refreshToken` a native symbol from the root
 /// namespace, `::alloc`). So a run of ten digits is cut to nine
 /// ([shortenDigitRuns]), a symbol that reads as an assignment spells its
-/// namespaces with dots, an address or a token its dots with underscores,
-/// and a symbol ending in a credential word gets an underscore after it, cut
-/// so that it stays within [NativeFrame.maxSymbolLength]. An empty symbol
-/// becomes `_`. A symbol's characters allow no e-mail address, UUID or
-/// whitespace; a caller whose symbol may hold more checks what it sends.
+/// namespaces with dots, a setter of a credential or a health value gets an
+/// underscore before its `=` (`AuthBloc.token_=`), an address or a token its
+/// dots with underscores, and a symbol ending in a credential word gets an
+/// underscore after it, cut so that it stays within
+/// [NativeFrame.maxSymbolLength]. An empty symbol becomes `_`. A symbol's
+/// characters allow no e-mail address, UUID or whitespace; a caller whose
+/// symbol may hold more checks what it sends.
 String respellSymbol(String symbol) {
   var safe = shortenDigitRuns(symbol);
   if (_assignmentLike.hasMatch(safe)) safe = safe.replaceAll(':', '.');
+  // A setter (`AuthBloc.token=`), whose value would be the location after it.
+  safe = safe.replaceFirst(_setterOfValue, '_=');
   // After the namespaces: `token:1:2:3:4` only reads as an address once its
   // colons are dots.
   safe = safe.replaceAllMapped(
@@ -193,8 +197,8 @@ List<String>? sanitizeGroupingKey(List<String> groupingKey) {
 /// nothing else, so such a dependency is left out whole rather than
 /// redacted, never the event.
 CrashDependency? sanitizeDependency(CrashDependency dependency) =>
-    _holdsMatch(dependency.name) ||
-        (dependency.code != null && _holdsMatch(dependency.code!))
+    holdsPersonalData(dependency.name) ||
+        (dependency.code != null && holdsPersonalData(dependency.code!))
     ? null
     : dependency;
 
@@ -206,7 +210,7 @@ NativeTermination sanitizeTermination(NativeTermination termination) {
   final namespace = termination.namespace;
   return namespace == null ||
           (NativeTermination.namespacePattern.hasMatch(namespace) &&
-              !_holdsMatch(namespace))
+              !holdsPersonalData(namespace))
       ? termination
       : NativeTermination(state: termination.state);
 }
@@ -248,7 +252,7 @@ SanitizedBreadcrumb sanitizeBreadcrumb(
     if (value == null) return null;
     if (value.length <= maxLength &&
         pattern.hasMatch(value) &&
-        !_holdsMatch(value)) {
+        !holdsPersonalData(value)) {
       return value;
     }
     dropped++;
@@ -376,12 +380,12 @@ bool _keepsEntry(String name, Object value, {required bool strict}) =>
     PrivacyPatterns.extraKeyViolation(name) == null &&
     TypedBreadcrumb.isDetailValue(value) &&
     !(strict && value is String) &&
-    !_holdsMatch(TypedBreadcrumb.detailEntryText(name, value));
+    !holdsPersonalData(TypedBreadcrumb.detailEntryText(name, value));
 
 /// Whether [text] holds a value the redaction takes out, or takes the value
 /// after it as a credential (it ends in `bearer`). Another credential word
 /// at its end (`auth.refreshToken`) names one and holds none.
-bool _holdsMatch(String text) =>
+bool holdsPersonalData(String text) =>
     _redactValues(text, _redacted) != text || _bearerToken.hasMatch('$text\n_');
 
 /// Every round that changes the text turns a match into the replacement,
@@ -518,6 +522,10 @@ List<RegExp> _expressions(List<String> sources) => [
 final _longDigitRun = RegExp(r'\d{10,}');
 final _assignmentLike = RegExp(
   '${PrivacyPatterns.credentialKey}\\s*[:=]',
+  caseSensitive: false,
+);
+final _setterOfValue = RegExp(
+  '(?<=${PrivacyPatterns.credentialWord}|${PrivacyPatterns.healthMeasure})=\$',
   caseSensitive: false,
 );
 final _dottedValue = RegExp(
