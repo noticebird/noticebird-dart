@@ -109,7 +109,8 @@ What this lets through:
 - an all-letter password further on in the clause (`password for bob is hunter`), or one in
   quotes that nothing leads to (`password refused, "hunter two"`);
 - of a value of several words without quotes all but the first
-  (`{password: hunter two}`), and of a list all but its first word
+  (`{password: hunter two}`), under a key in quotes the first too
+  (`{"password": hunter two}`), and of a list all but its first word
   (`"password": ["hunter two", "x"]`);
 - what follows a key without a value on the same line, when prose about another
   credential comes between (`token: token for bob is "hunter two"`);

@@ -26,9 +26,17 @@ final credentialWordAhead = '$spokenCredentialWord(?:\\s|\\.?\$)';
 const quotedValue =
     r'''(?:\\"(?:(?!\\")[^\n])*(?:\\"|$)|"(?:\\.|[^"\\\n])*(?:"|\\?$)|'(?:\\.|[^'\\\n])*(?:'|\\?$)|`[^`\n]*(?:`|$))''';
 
-/// A map, as JSON or Dart writes one, with two levels of maps in it. One the
-/// text ends in counts as closed.
-const mapValue = r'\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*(?:\}|$)';
+/// A map, as JSON or Dart writes one, with maps in it. A brace between double
+/// quotes is not the map's, and a map the text ends in counts as closed. A map
+/// more than three levels down ends at its first `}`.
+const mapValue =
+    '\\{(?:$_inMap|\\{(?:$_inMap|\\{(?:$_inMap|\\{)*(?:\\}|\$))*(?:\\}|\$))*'
+    '(?:\\}|\$)';
+
+/// A string in a map, escaped quotes included, or one sign that is no brace.
+/// No two of these start alike, so a map is read in one pass.
+const _inMap =
+    r'''\\"(?:(?!\\")[\s\S])*(?:\\"|$)|"(?:\\[\s\S]|[^"\\])*(?:"|\\?$)|\\(?!")|[^{}"\\]''';
 
 /// [text] with the credentials it says in running text (`token abc123`,
 /// `the password is hunter2`) replaced by [replacement], and the prose about
@@ -70,7 +78,7 @@ String redactSpokenCredentials(String text, {required String replacement}) {
       if (next == null) break;
       out.write(text.substring(at, next.end));
       final before = text.substring(max(at, next.start - 60), next.start);
-      verb = _changeBefore.firstMatch(before)?[1] ?? '';
+      verb = _changeBefore.firstMatch(before)?[1]!.toLowerCase() ?? '';
       previous = next[0]!;
       at = next.end;
       watch = _Watch.value;
@@ -345,8 +353,8 @@ const _states = {'is', 'was', 'are', 'were', 'equals', 'wordt', 'werd'};
 /// leads to the value (`Incorrect API key provided: abc`).
 const _handedOver = {
   // English.
-  'entered', 'given', 'obtained', 'passed', 'provided', 'received', 'returned',
-  'sent', 'supplied', 'used',
+  'entered', 'given', 'issued', 'obtained', 'passed', 'provided', 'received',
+  'returned', 'saved', 'sent', 'stored', 'supplied', 'used',
   // Dutch.
   'gebruikt', 'gegeven', 'ingevoerd', 'ontvangen',
 };
@@ -355,8 +363,8 @@ const _handedOver = {
 /// after one of the [_changeLinks]: `set "…"`, `changed from "…" to "…"`.
 const _changed = {
   // English.
-  'change', 'changed', 'changing', 'replaced', 'reset', 'rotated', 'set',
-  'setting', 'updated',
+  'change', 'changed', 'changing', 'refreshed', 'renewed', 'replaced', 'reset',
+  'rotated', 'set', 'setting', 'updated',
   // Dutch.
   'gewijzigd', 'ingesteld', 'veranderd',
 };
@@ -368,11 +376,14 @@ const _asLinks = {'als', 'as'};
 
 /// The words before the one a credential is for, in English and Dutch:
 /// `password for bob: "…"`.
-const _belongsTo = {'for', 'voor'};
+const _belongsTo = {'for', 'of', 'van', 'voor'};
 
 /// One of [_changed] before the credential word in its clause:
 /// `set the password to "…"`.
-final _changeBefore = RegExp('\\b(${_changed.join('|')})\\b[^.;!?\\r\\n]*\$');
+final _changeBefore = RegExp(
+  '\\b(${_changed.join('|')})\\b[^.;!?\\r\\n]*\$',
+  caseSensitive: false,
+);
 
 /// What prose says of a credential besides [_states]: what it does and what
 /// became of it.
@@ -388,33 +399,20 @@ const _saidOfIt = {
   'cancelled', 'changed', 'checked', 'cleared', 'closed', 'completed',
   'configured', 'copied', 'correct', 'corrupt', 'corrupted', 'created',
   'decoded', 'decrypted', 'deleted', 'denied', 'disabled', 'empty', 'enabled',
-  'encoded',
-  'encrypted',
-  'entered',
-  'expire',
-  'expired',
-  'expires',
-  'expiring',
-  'failed',
-  'failing', 'fails', 'false', 'fetched', 'found', 'generated', 'given',
-  'ignored', 'inactive', 'incorrect', 'invalid', 'invalidated', 'issued',
-  'loaded', 'loading', 'locked', 'lost', 'malformed', 'matched', 'matches',
-  'missing', 'nil', 'non-null', 'null', 'obtained', 'parsed', 'passed',
-  'pending', 'present', 'provided', 'ready', 'received', 'refreshed', 'refused',
-  'registered', 'rejected', 'removed', 'renewed', 'replaced', 'requested',
-  'required', 'requires', 'reset', 'resolved', 'retrieved', 'returned',
-  'returns', 'revoked', 'rotated', 'saved', 'sent', 'set', 'signed', 'skipped',
-  'stale', 'started', 'stopped', 'stored', 'succeeded', 'successful',
-  'successfully',
-  'supplied',
-  'threw',
-  'thrown',
-  'throws',
-  'true',
-  'unauthorized',
-  'unavailable', 'undefined', 'unexpected', 'unknown', 'unregistered', 'unset',
-  'unsupported', 'unverified', 'updated', 'used', 'uses', 'valid', 'validated',
-  'verified', 'wrong',
+  'encoded', 'encrypted', 'entered', 'expire', 'expired', 'expires',
+  'expiring', 'failed', 'failing', 'fails', 'false', 'fetched', 'found',
+  'generated', 'given', 'ignored', 'inactive', 'incorrect', 'invalid',
+  'invalidated', 'issued', 'loaded', 'loading', 'locked', 'lost', 'malformed',
+  'matched', 'matches', 'missing', 'nil', 'non-null', 'null', 'obtained',
+  'parsed', 'passed', 'pending', 'present', 'provided', 'ready', 'received',
+  'refreshed', 'refused', 'registered', 'rejected', 'removed', 'renewed',
+  'replaced', 'requested', 'required', 'requires', 'reset', 'resolved',
+  'retrieved', 'returned', 'returns', 'revoked', 'rotated', 'saved', 'sent',
+  'set', 'signed', 'skipped', 'stale', 'started', 'stopped', 'stored',
+  'succeeded', 'successful', 'successfully', 'supplied', 'threw', 'thrown',
+  'throws', 'true', 'unauthorized', 'unavailable', 'undefined', 'unexpected',
+  'unknown', 'unregistered', 'unset', 'unsupported', 'unverified', 'updated',
+  'used', 'uses', 'valid', 'validated', 'verified', 'wrong',
 };
 
 /// The whitespace before prose about a credential and its first words: the
@@ -454,34 +452,15 @@ const _plainWords = {
   'with', 'within', 'without', 'yet', 'you', 'your',
   ..._saidOfIt,
   // What belongs to it.
-  'argument',
-  'attempt',
-  'attempts',
-  'audience',
-  'authentication',
-  'callback',
-  'claim',
-  'claims',
-  'count', 'creation', 'decoding', 'deletion', 'endpoint', 'error', 'errors',
-  'exception', 'exchange', 'expiration', 'expiry', 'failure', 'flow', 'format',
-  'generation',
-  'issuer',
-  'length',
-  'lifetime',
-  'mismatch',
-  'parameter',
-  'payload',
-  'parsing', 'property', 'provider', 'refresh', 'registration', 'removal',
-  'renewal', 'request', 'requests', 'response', 'result', 'retrieval',
-  'revocation', 'rotation', 'scope', 'scopes', 'size', 'status', 'storage',
-  'sync',
-  'timeout',
-  'tokens',
-  'type',
-  'unsubscribe',
-  'update',
-  'validation',
-  'verification',
+  'argument', 'attempt', 'attempts', 'audience', 'authentication', 'callback',
+  'claim', 'claims', 'count', 'creation', 'decoding', 'deletion', 'endpoint',
+  'error', 'errors', 'exception', 'exchange', 'expiration', 'expiry',
+  'failure', 'flow', 'format', 'generation', 'issuer', 'length', 'lifetime',
+  'mismatch', 'parameter', 'payload', 'parsing', 'property', 'provider',
+  'refresh', 'registration', 'removal', 'renewal', 'request', 'requests',
+  'response', 'result', 'retrieval', 'revocation', 'rotation', 'scope',
+  'scopes', 'size', 'status', 'storage', 'sync', 'timeout', 'tokens', 'type',
+  'unsubscribe', 'update', 'validation', 'verification',
   // Dutch.
   'aan', 'al', 'als', 'beschikbaar', 'bij', 'dat', 'de', 'die', 'een', 'en',
   'fout', 'geen', 'gevonden', 'geweigerd', 'gewijzigd', 'heeft', 'het',

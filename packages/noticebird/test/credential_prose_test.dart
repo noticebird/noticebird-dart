@@ -186,6 +186,23 @@ void main() {
       ),
       ('password given as "hunter two"', 'password given as [REDACTED]'),
       ('set the password to "hunter"', 'set the password to [REDACTED]'),
+      ('Set the password to "hunter two"', 'Set the password to [REDACTED]'),
+      ('SET PASSWORD TO "hunter"', 'SET PASSWORD TO [REDACTED]'),
+      (
+        'Updated password from "hunter" to "hunter two"',
+        'Updated password from [REDACTED] to [REDACTED]',
+      ),
+      ('token refreshed to "abcdefghij"', 'token refreshed to [REDACTED]'),
+      ('new token issued: "abcdefghij"', 'new token issued: [REDACTED]'),
+      ('password saved as "hunter two"', 'password saved as [REDACTED]'),
+      ('password of bob: "hunter two"', 'password of bob: [REDACTED]'),
+      (
+        '{"password": {"value": "hun}ter two"}, "a": 1}',
+        '{"[REDACTED] "a": 1}',
+      ),
+      ('token: {"v": "zqod!{"', '[REDACTED]'),
+      (r'{\"password\": {\"v\": \"hun}ter two\"}}', r'{\"[REDACTED]'),
+      ('password {"a": {"b": {"c": {"d": "hunter"}}}}', 'password [REDACTED]'),
       (
         'wachtwoord: password gewijzigd naar "hunter"',
         'wachtwoord: password gewijzigd naar [REDACTED]',
