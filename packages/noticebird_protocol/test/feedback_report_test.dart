@@ -208,7 +208,7 @@ void main() {
           for (var i = 0; i < n; i++) 'g$i': {'v': const DiagnosticScalar(1)},
         },
       ),
-      max: FeedbackReport.maxDiagnosticGroups,
+      max: DiagnosticGroups.maxGroups,
       violation: ProtocolViolation.oversized,
       path: r'$.diagnostics',
     );
@@ -220,7 +220,7 @@ void main() {
           'sync': {for (var i = 0; i < n; i++) 'v$i': DiagnosticScalar(i)},
         },
       ),
-      max: FeedbackReport.maxDiagnosticValues,
+      max: DiagnosticGroups.maxValues,
       violation: ProtocolViolation.oversized,
       path: r'$.diagnostics.sync',
     );
@@ -282,13 +282,19 @@ void main() {
     test('diagnostics of 16 KiB are accepted, one byte more is refused', () {
       replaced(
         full,
-        diagnostics: FeedbackDiagnostics.build(diagnosticsOf(16384)),
+        diagnostics: DiagnosticGroups.build(
+          diagnosticsOf(16384),
+          maxBytes: FeedbackReport.maxDiagnosticsBytes,
+        ),
       ).toJson();
       _expectRefused(
         replaced(
           full,
           diagnostics: {
-            ...FeedbackDiagnostics.build(diagnosticsOf(16384)),
+            ...DiagnosticGroups.build(
+              diagnosticsOf(16384),
+              maxBytes: FeedbackReport.maxDiagnosticsBytes,
+            ),
             'g99': {'v': const DiagnosticScalar(1)},
           },
         ),
@@ -1122,10 +1128,10 @@ void main() {
     });
   });
 
-  group('FeedbackDiagnostics.build', () {
+  group('DiagnosticGroups.build', () {
     test('types every value', () {
       final at = DateTime.utc(2026, 10, 29, 14, 1, 55);
-      final sync = FeedbackDiagnostics.build({
+      final sync = DiagnosticGroups.build({
         'sync': {
           'on': true,
           'count': 3,
@@ -1137,7 +1143,7 @@ void main() {
           'tier': 'premium',
           'token': 'a' * 64,
         },
-      })['sync']!;
+      }, maxBytes: FeedbackReport.maxDiagnosticsBytes)['sync']!;
       expect(sync['on'], isA<DiagnosticScalar>());
       expect(sync['ratio']!.json, 0.5);
       expect(sync['at'], isA<DiagnosticTimestamp>());
@@ -1151,13 +1157,16 @@ void main() {
     });
 
     test('16 groups of 32 values and 16 KiB accepted', () {
-      FeedbackDiagnostics.build({
+      DiagnosticGroups.build({
         for (var g = 0; g < 16; g++)
           'g$g': {for (var v = 0; v < 32; v++) 'v$v': v},
-      });
+      }, maxBytes: FeedbackReport.maxDiagnosticsBytes);
       final atLimit = diagnosticsOf(16384);
       expect(utf8.encode(jsonEncode(atLimit)).length, 16384);
-      FeedbackDiagnostics.build(atLimit);
+      DiagnosticGroups.build(
+        atLimit,
+        maxBytes: FeedbackReport.maxDiagnosticsBytes,
+      );
     });
 
     for (final (name, groups, violation, path)
@@ -1297,7 +1306,10 @@ void main() {
         ]) {
       test('$name is refused at $path', () {
         expect(
-          () => FeedbackDiagnostics.build(groups),
+          () => DiagnosticGroups.build(
+            groups,
+            maxBytes: FeedbackReport.maxDiagnosticsBytes,
+          ),
           _refusedWith(violation, path),
         );
       });

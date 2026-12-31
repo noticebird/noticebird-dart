@@ -1,5 +1,8 @@
 ## 0.11.0
 
+Moves with `noticebird` and `noticebird_protocol` 0.11.0: crash events are of
+schema 8, which only a platform that reads it accepts.
+
 - The steps up to at most 500 ms before the end of a run are kept, also when
   the app is stuck: a change is written at once when the last write is 500 ms
   ago. Until now each change put the write off by 500 ms, so a steady stream of

@@ -2,6 +2,7 @@ import 'dart:convert';
 
 import 'canonical_json.dart';
 import 'checks.dart';
+import 'diagnostics.dart';
 import 'native_crash.dart';
 import 'protocol_exception.dart';
 import 'types.dart';
@@ -14,7 +15,8 @@ import 'types.dart';
 /// a value a client sets before an event is built are public on its type:
 /// [AppMetadata.check], [PlatformMetadata.check], [CrashUser.check],
 /// [TypedBreadcrumb.check], [BreadcrumbDrops.check],
-/// [NativeCrashInfo.check] and [CrashDependency.check].
+/// [NativeCrashInfo.check], [CrashDependency.check] and
+/// [DiagnosticGroups.check].
 final class CrashEvent {
   const CrashEvent({
     required this.eventId,
@@ -34,10 +36,11 @@ final class CrashEvent {
     this.groupingKey,
     this.breadcrumbDrops,
     this.dependency,
+    this.diagnostics,
   });
 
   /// The schema version [toJson] writes, the only one it writes.
-  static const schemaVersion = 7;
+  static const schemaVersion = 8;
   static const maxEncodedBytes = 65536;
 
   /// An event id: 36 hex digits and dashes, a UUID's shape.
@@ -71,6 +74,9 @@ final class CrashEvent {
 
   /// The characters one part of a [groupingKey] holds at most.
   static const maxGroupingKeyPartLength = 100;
+
+  /// The most bytes the encoded [diagnostics] take.
+  static const maxDiagnosticsBytes = 4096;
 
   final String eventId;
   final DateTime occurredAt;
@@ -113,6 +119,12 @@ final class CrashEvent {
   /// No part of the grouping: one issue per place in the code stays.
   final CrashDependency? dependency;
 
+  /// What the app said of its own state in the run that crashed (schema 8),
+  /// by group: the values a feedback report's diagnostics take, by the same
+  /// rules ([DiagnosticGroups]) within [maxDiagnosticsBytes]. Only beside a
+  /// [nativeCrash], and never empty: absent when there is none.
+  final Map<String, Map<String, DiagnosticValue>>? diagnostics;
+
   /// This event as the wire's JSON object at [schemaVersion], checked by
   /// every rule of an event, then the [maxEncodedBytes] of its encoding. An
   /// event the platform would refuse for its shape throws a
@@ -140,6 +152,8 @@ final class CrashEvent {
       if (groupingKey != null) 'groupingKey': groupingKey,
       if (breadcrumbDrops != null) 'breadcrumbDrops': breadcrumbDrops!.toJson(),
       if (dependency != null) 'dependency': dependency!.toJson(),
+      if (diagnostics != null)
+        'diagnostics': DiagnosticGroups.toJson(diagnostics!),
     };
     if (utf8.encode(canonicalJsonEncode(json)).length > maxEncodedBytes) {
       throw const ProtocolException(
@@ -220,6 +234,7 @@ final class CrashEvent {
     }
     breadcrumbDrops?.check();
     dependency?.check();
+    _checkDiagnostics();
   }
 
   /// The [nativeCrash] and the [nativeStackTraceMarker] require each other.
@@ -243,6 +258,26 @@ final class CrashEvent {
         'A native event carries the native marker as its stack trace',
       );
     }
+  }
+
+  void _checkDiagnostics() {
+    final groups = diagnostics;
+    if (groups == null) return;
+    if (nativeCrash == null) {
+      throw const ProtocolException(
+        ProtocolViolation.invalidValue,
+        r'$.diagnostics',
+        'Only allowed beside a native block',
+      );
+    }
+    if (groups.isEmpty) {
+      throw const ProtocolException(
+        ProtocolViolation.invalidValue,
+        r'$.diagnostics',
+        'Diagnostics have at least one group',
+      );
+    }
+    DiagnosticGroups.check(groups, maxBytes: maxDiagnosticsBytes);
   }
 
   void _checkGroupingKey() {

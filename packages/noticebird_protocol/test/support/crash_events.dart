@@ -1,5 +1,5 @@
 // Events built as a client builds them, for the crash event's tests: each
-// argument defaults to the value of `test/fixtures/v7_event.json`.
+// argument defaults to the value of `test/fixtures/v8_event.json`.
 
 import 'dart:convert';
 import 'dart:io';
@@ -7,31 +7,31 @@ import 'dart:io';
 import 'package:noticebird_protocol/noticebird_protocol.dart';
 import 'package:test/test.dart';
 
-/// `test/fixtures/v7_event.json`, decoded.
-Map<String, Object?> v7Fixture() => Map<String, Object?>.from(
-  jsonDecode(File('test/fixtures/v7_event.json').readAsStringSync()) as Map,
+/// `test/fixtures/v8_event.json`, decoded.
+Map<String, Object?> v8Fixture() => Map<String, Object?>.from(
+  jsonDecode(File('test/fixtures/v8_event.json').readAsStringSync()) as Map,
 );
 
-const v7Exception = CrashException(
+const v8Exception = CrashException(
   type: 'SyncRefused',
   sanitizedMessage: 'Refused: 23505 on collections',
   stackTrace: '#0 SyncWriter.push (package:app_sync/sync_writer.dart:88:5)',
 );
 
-const v7App = AppMetadata(
+const v8App = AppMetadata(
   name: 'justorganize',
   version: '1.0.0',
   build: '100',
   release: 'justorganize@1.0.0+100',
 );
 
-const v7Platform = PlatformMetadata(
+const v8Platform = PlatformMetadata(
   platform: CrashPlatform.macos,
   osVersion: '15.5',
   deviceClass: 'desktop',
 );
 
-TypedBreadcrumb v7Breadcrumb({
+TypedBreadcrumb v8Breadcrumb({
   String message = 'Opened page',
   String? action = 'route.push',
   String? category = 'navigation',
@@ -52,17 +52,17 @@ TypedBreadcrumb v7Breadcrumb({
 );
 
 /// The fixture's second step: a time and a message, nothing else.
-final v7MinimalBreadcrumb = TypedBreadcrumb(
+final v8MinimalBreadcrumb = TypedBreadcrumb(
   at: DateTime.utc(2026, 7, 11, 10, 14, 59, 500),
   message: 'Synced the list',
 );
 
 /// The fixture's event, with any field replaced.
-CrashEvent v7Event({
+CrashEvent v8Event({
   String eventId = '0197f232-2bd8-7000-8000-000000000005',
-  CrashException exception = v7Exception,
-  AppMetadata app = v7App,
-  PlatformMetadata platform = v7Platform,
+  CrashException exception = v8Exception,
+  AppMetadata app = v8App,
+  PlatformMetadata platform = v8Platform,
   String? routeTemplate = '/lists/:listId',
   String sessionId = 'random_session_123456',
   CrashUser? user = const CrashUser(id: 'user_abc123'),
@@ -80,6 +80,7 @@ CrashEvent v7Event({
     failure: DependencyFailure.unavailable,
     code: '25P02',
   ),
+  Map<String, Map<String, DiagnosticValue>>? diagnostics,
 }) => CrashEvent(
   eventId: eventId,
   occurredAt: DateTime.utc(2026, 7, 11, 10, 15),
@@ -93,11 +94,12 @@ CrashEvent v7Event({
   user: user,
   tags: tags,
   extra: extra,
-  breadcrumbs: breadcrumbs ?? [v7Breadcrumb(), v7MinimalBreadcrumb],
+  breadcrumbs: breadcrumbs ?? [v8Breadcrumb(), v8MinimalBreadcrumb],
   nativeCrash: nativeCrash,
   groupingKey: groupingKey,
   breadcrumbDrops: breadcrumbDrops,
   dependency: dependency,
+  diagnostics: diagnostics,
 );
 
 /// A native crash as MetricKit reports one: a frame in no image, two in the
@@ -132,7 +134,10 @@ const metricKitCrash = NativeCrashInfo(
 
 /// A native event, as a client builds one of [native]: the marker as its
 /// stack trace, and no grouping key or dependency.
-CrashEvent nativeEvent([NativeCrashInfo native = metricKitCrash]) => v7Event(
+CrashEvent nativeEvent([
+  NativeCrashInfo native = metricKitCrash,
+  Map<String, Map<String, DiagnosticValue>>? diagnostics,
+]) => v8Event(
   exception: const CrashException(
     type: 'EXC_BAD_ACCESS/SIGBUS',
     sanitizedMessage: 'EXC_BAD_ACCESS (SIGBUS) code 0x32',
@@ -141,6 +146,7 @@ CrashEvent nativeEvent([NativeCrashInfo native = metricKitCrash]) => v7Event(
   nativeCrash: native,
   groupingKey: null,
   dependency: null,
+  diagnostics: diagnostics,
 );
 
 /// Refused with [violation] at [path].

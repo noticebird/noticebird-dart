@@ -1,5 +1,10 @@
 ## 0.11.0
 
+Moves with `noticebird_protocol` 0.11.0: crash events are of schema 8. An
+app on 0.11.0 needs a platform that reads schema 8; an older one refuses its
+events as an unsupported schema version. The hosted platform reads it
+before 0.11.0 is meant for release use.
+
 - A native crash carries the trail of its whole run: a step an earlier sent
   event carried stays in it. Until now every sent event emptied the trail the
   collector kept, so a crash after a handled error arrived without the steps
@@ -10,6 +15,8 @@
 - Breaking for an own `NativeCrashCollector`: `update` takes a function that
   answers the `NativeRunState`, which the collector calls when it writes. The
   trail is no longer made anew for every breadcrumb.
+- Breaking for a host that checks diagnostics itself: `FeedbackDiagnostics` is
+  `DiagnosticGroups` (see `noticebird_protocol` 0.11.0).
 
 ## 0.10.1
 

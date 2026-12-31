@@ -12,7 +12,7 @@ import 'package:noticebird/noticebird.dart';
 /// key, the dependency's name and code, a breadcrumb's message, action and
 /// category and each of its details entries read as one text
 /// (`TypedBreadcrumb.detailEntryText`), native image names and frame
-/// symbols, and `extra` — hold no such match, and no
+/// symbols, a termination's namespace, and `extra` — hold no such match, and no
 /// `extra` key or breadcrumb detail name is a [PrivacyViolation] on its own. They are read together, a value a
 /// line, with `extra` encoded as JSON after them, so that no two values
 /// form a match either: a value ending in a credential word does not take
@@ -43,6 +43,7 @@ List<String> privacyMatches(Map<String, dynamic> event) {
       for (final image in native['images'] as List? ?? const []) image['name'],
       for (final frame in native['frames'] as List? ?? const [])
         frame['symbol'],
+      (native['termination'] as Map?)?['namespace'],
     ],
   ].whereType<String>().join('\n');
   final scanned = '$text\n${jsonEncode(event['extra'] ?? const {})}';

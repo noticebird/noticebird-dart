@@ -6,9 +6,12 @@
 /// A library of its own, apart from `noticebird_protocol.dart`, so an app
 /// with feedback types of its own imports these names only where it means
 /// them. It uses the crash protocol's [AppMetadata], [PlatformMetadata],
-/// [TypedBreadcrumb] and [ProtocolException], which that library exports.
+/// [TypedBreadcrumb] and [ProtocolException], which that library exports, and
+/// the diagnostics groups a crash event carries too ([DiagnosticGroups]),
+/// which both export.
 library;
 
 import 'noticebird_protocol.dart';
 
+export 'src/diagnostics.dart';
 export 'src/feedback_report.dart';

@@ -1,5 +1,7 @@
 import 'dart:convert';
 
+import 'checks.dart' as checks;
+import 'diagnostics.dart';
 import 'protocol_exception.dart';
 import 'types.dart';
 
@@ -208,97 +210,6 @@ final class FeedbackUserContext {
   Map<String, Object> toJson() => values;
 }
 
-/// A diagnostics value: a [bool], a finite [num], or a [String] that is a UTC
-/// timestamp, a UUID or a token without spaces. Never free text.
-sealed class DiagnosticValue {
-  const DiagnosticValue();
-
-  Object get json;
-}
-
-final class DiagnosticScalar extends DiagnosticValue {
-  const DiagnosticScalar(this.json);
-
-  /// A [bool] or a finite [num].
-  @override
-  final Object json;
-}
-
-final class DiagnosticTimestamp extends DiagnosticValue {
-  const DiagnosticTimestamp(this.json);
-
-  /// A UTC timestamp, [FeedbackReport.isUtcTimestamp].
-  @override
-  final String json;
-}
-
-final class DiagnosticUuid extends DiagnosticValue {
-  const DiagnosticUuid(this.json);
-
-  /// A lowercase UUID v4, [FeedbackReport.uuidV4].
-  @override
-  final String json;
-}
-
-final class DiagnosticToken extends DiagnosticValue {
-  const DiagnosticToken(this.json);
-
-  /// A token, [FeedbackDiagnostics.tokenPattern].
-  @override
-  final String json;
-}
-
-/// Builds a report's `diagnostics` from the host's values.
-abstract final class FeedbackDiagnostics {
-  /// A group's name, and a value's key within its group.
-  static final keyPattern = RegExp(r'^[a-z][a-zA-Z0-9_]{0,63}$');
-
-  /// A token: 1–64 characters without spaces.
-  static final tokenPattern = RegExp(r'^[A-Za-z0-9_.:+/-]{1,64}$');
-
-  /// [groups] as typed diagnostics values, by the rules of a report's
-  /// `diagnostics`: at most [FeedbackReport.maxDiagnosticGroups] groups of
-  /// at most [FeedbackReport.maxDiagnosticValues] values, names and keys
-  /// matching [keyPattern], and at most [FeedbackReport.maxDiagnosticsBytes]
-  /// bytes encoded.
-  ///
-  /// A value is a [bool], a finite [num], a UTC [DateTime] (a timestamp), or
-  /// a [String] that is a lowercase UUID v4, a UTC timestamp, or a token
-  /// ([tokenPattern]), typed in that order. Anything else is free text or
-  /// no value of the wire, and refused with a [ProtocolException] whose path
-  /// names it within the report (`$.diagnostics.sync.note`): diagnostics
-  /// are never shortened, so a refusal is the host's to fix.
-  static Map<String, Map<String, DiagnosticValue>> build(
-    Map<String, Map<String, Object?>> groups,
-  ) => _diagnostics(
-    groups,
-    (value, path) => _checkedDiagnostic(_typed(value, path), path),
-  );
-
-  /// [value] as the diagnostics value of its type, checked after.
-  static DiagnosticValue _typed(Object? value, String path) => switch (value) {
-    bool() || num() => DiagnosticScalar(value as Object),
-    DateTime(isUtc: true) => DiagnosticTimestamp(value.toIso8601String()),
-    DateTime() => throw ProtocolException(
-      ProtocolViolation.invalidValue,
-      path,
-      'Expected a UTC moment',
-    ),
-    String() =>
-      _stringDiagnostic(value) ??
-          (throw ProtocolException(
-            ProtocolViolation.invalidValue,
-            path,
-            'A diagnostics value is never free text',
-          )),
-    _ => throw ProtocolException(
-      ProtocolViolation.invalidType,
-      path,
-      'Expected a boolean, a number or a string',
-    ),
-  };
-}
-
 /// A feedback report, schema version [schemaVersion], written by [toJson] and
 /// [toJsonString].
 ///
@@ -336,8 +247,6 @@ final class FeedbackReport {
 
   /// The most bytes the encoded `diagnostics` may take of that.
   static const maxDiagnosticsBytes = 16384;
-  static const maxDiagnosticGroups = 16;
-  static const maxDiagnosticValues = 32;
   static const maxMessageLength = 4000;
   static const maxTrailItems = 100;
 
@@ -364,9 +273,7 @@ final class FeedbackReport {
 
   /// A UUID of version 4 in lower case, as `reportId` and a diagnostics
   /// UUID are.
-  static final uuidV4 = RegExp(
-    r'^[0-9a-f]{8}-[0-9a-f]{4}-4[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}$',
-  );
+  static final uuidV4 = checks.uuidV4Pattern;
 
   /// A UUID of any version, or none, in lower case, as `relatedEventId` is:
   /// a crash event's id may be a UUIDv7, or the SDK's fallback id without a
@@ -401,23 +308,7 @@ final class FeedbackReport {
   /// Whether [value] is a UTC timestamp as the schema writes one
   /// (`2026-10-29T14:03:12.418Z`, up to six fraction digits), naming a
   /// moment that exists: no 13th month, no 25th hour.
-  static bool isUtcTimestamp(String value) {
-    final match = _utcTimestamp.firstMatch(value);
-    if (match == null) return false;
-    final parsed = DateTime.tryParse(value);
-    if (parsed == null) return false;
-    final fields = [for (var i = 1; i <= 6; i++) int.parse(match[i]!)];
-    return parsed.year == fields[0] &&
-        parsed.month == fields[1] &&
-        parsed.day == fields[2] &&
-        parsed.hour == fields[3] &&
-        parsed.minute == fields[4] &&
-        parsed.second == fields[5];
-  }
-
-  static final _utcTimestamp = RegExp(
-    r'^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2}):(\d{2})(\.\d{1,6})?Z$',
-  );
+  static bool isUtcTimestamp(String value) => checks.isUtcTimestamp(value);
 
   /// Refuses [email] as `contact.email` refuses it, at `$.contact.email`:
   /// [minContactEmailLength] to [maxContactEmailLength] code points, and
@@ -498,7 +389,8 @@ final class FeedbackReport {
       'user': ?user?.toJson(),
       'userContext': ?userContext?.toJson(),
       if (trail.isNotEmpty) 'trail': [for (final item in trail) item.toJson()],
-      if (diagnostics.isNotEmpty) 'diagnostics': _diagnosticsJson(diagnostics),
+      if (diagnostics.isNotEmpty)
+        'diagnostics': DiagnosticGroups.toJson(diagnostics),
       if (attachments.isNotEmpty)
         'attachments': [for (final item in attachments) item.toJson()],
     };
@@ -555,7 +447,7 @@ final class FeedbackReport {
         'The trail exceeds $maxTrailBytes bytes',
       );
     }
-    _diagnostics(diagnostics, _checkedDiagnostic);
+    DiagnosticGroups.check(diagnostics, maxBytes: maxDiagnosticsBytes);
     if (attachments.length > maxAttachments) {
       throw const ProtocolException(
         ProtocolViolation.oversized,
@@ -725,111 +617,6 @@ Object? _integralNumbers(Object? value) => switch (value) {
 
 /// 2^53: every integer up to it is a double exactly.
 const _maxExactInteger = 9007199254740992;
-
-/// The diagnostics of [groups], each value made by [value] from the one
-/// given at its path, by the rules of a report's `diagnostics`: the number
-/// of groups and of values, the names and keys, then the encoded size.
-Map<String, Map<String, DiagnosticValue>> _diagnostics<T>(
-  Map<String, Map<String, T>> groups,
-  DiagnosticValue Function(T value, String path) value,
-) {
-  if (groups.length > FeedbackReport.maxDiagnosticGroups) {
-    throw const ProtocolException(
-      ProtocolViolation.oversized,
-      r'$.diagnostics',
-      'Maximum is ${FeedbackReport.maxDiagnosticGroups} groups',
-    );
-  }
-  final result = <String, Map<String, DiagnosticValue>>{};
-  for (final MapEntry(key: name, value: group) in groups.entries) {
-    final groupPath = '\$.diagnostics.$name';
-    _checkDiagnosticKey(name, groupPath);
-    if (group.length > FeedbackReport.maxDiagnosticValues) {
-      throw ProtocolException(
-        ProtocolViolation.oversized,
-        groupPath,
-        'Maximum is ${FeedbackReport.maxDiagnosticValues} values',
-      );
-    }
-    final values = <String, DiagnosticValue>{};
-    for (final MapEntry(:key, value: item) in group.entries) {
-      final path = '$groupPath.$key';
-      _checkDiagnosticKey(key, path);
-      values[key] = value(item, path);
-    }
-    result[name] = Map.unmodifiable(values);
-  }
-  if (utf8.encode(jsonEncode(_diagnosticsJson(result))).length >
-      FeedbackReport.maxDiagnosticsBytes) {
-    throw const ProtocolException(
-      ProtocolViolation.oversized,
-      r'$.diagnostics',
-      'Diagnostics exceed ${FeedbackReport.maxDiagnosticsBytes} bytes',
-    );
-  }
-  return Map.unmodifiable(result);
-}
-
-void _checkDiagnosticKey(String key, String path) {
-  if (!FeedbackDiagnostics.keyPattern.hasMatch(key)) {
-    throw ProtocolException(
-      ProtocolViolation.invalidValue,
-      path,
-      'Invalid diagnostics key',
-    );
-  }
-}
-
-Map<String, Map<String, Object>> _diagnosticsJson(
-  Map<String, Map<String, DiagnosticValue>> diagnostics,
-) => {
-  for (final MapEntry(key: name, value: group) in diagnostics.entries)
-    name: {for (final MapEntry(:key, :value) in group.entries) key: value.json},
-};
-
-/// [value] at [path], refused unless its [DiagnosticValue.json] is what its
-/// type says: a host may build one itself.
-DiagnosticValue _checkedDiagnostic(DiagnosticValue value, String path) {
-  final (holds, expected) = switch (value) {
-    DiagnosticScalar(:final json) => switch (json) {
-      // A number that is not finite is refused below, as anywhere.
-      bool() || num() => (true, ''),
-      _ => throw ProtocolException(
-        ProtocolViolation.invalidType,
-        path,
-        'Expected a boolean, a number or a string',
-      ),
-    },
-    DiagnosticTimestamp(:final json) => (
-      FeedbackReport.isUtcTimestamp(json),
-      'Expected UTC timestamp',
-    ),
-    DiagnosticUuid(:final json) => (
-      FeedbackReport.uuidV4.hasMatch(json),
-      'Expected a UUID v4',
-    ),
-    DiagnosticToken(:final json) => (
-      FeedbackDiagnostics.tokenPattern.hasMatch(json),
-      'A diagnostics value is never free text',
-    ),
-  };
-  if (!holds) {
-    throw ProtocolException(ProtocolViolation.invalidValue, path, expected);
-  }
-  _checkValues(value.json, path);
-  return value;
-}
-
-/// [value] typed as a UUID v4, a UTC timestamp or a token, in that order,
-/// or null where it is free text.
-DiagnosticValue? _stringDiagnostic(String value) {
-  if (FeedbackReport.uuidV4.hasMatch(value)) return DiagnosticUuid(value);
-  if (FeedbackReport.isUtcTimestamp(value)) return DiagnosticTimestamp(value);
-  if (FeedbackDiagnostics.tokenPattern.hasMatch(value)) {
-    return DiagnosticToken(value);
-  }
-  return null;
-}
 
 const _nul = '\u0000';
 

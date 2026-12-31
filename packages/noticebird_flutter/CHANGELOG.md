@@ -1,3 +1,9 @@
+## 0.11.0
+
+Moves with `noticebird` 0.11.0 and `noticebird_protocol` 0.11.0: crash events
+are of schema 8, which only a platform that reads it accepts. No change in
+this package.
+
 ## 0.10.1
 
 - The example imports `package:material_ui/material_ui.dart`, since Flutter

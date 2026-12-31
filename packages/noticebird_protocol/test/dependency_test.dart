@@ -7,7 +7,7 @@ import 'support/crash_events.dart';
 
 void main() {
   test('the dependency is written with its name, failure and code', () {
-    expect(v7Event().toJson()['dependency'], {
+    expect(v8Event().toJson()['dependency'], {
       'name': 'database',
       'failure': 'unavailable',
       'code': '25P02',
@@ -16,7 +16,7 @@ void main() {
 
   test('a dependency without a code writes none', () {
     expect(
-      v7Event(
+      v8Event(
         dependency: const CrashDependency(
           name: 'auth',
           failure: DependencyFailure.timeout,
@@ -27,7 +27,7 @@ void main() {
   });
 
   test('an event without a dependency writes none', () {
-    expect(v7Event(dependency: null).toJson(), isNot(contains('dependency')));
+    expect(v8Event(dependency: null).toJson(), isNot(contains('dependency')));
   });
 
   test('a failure is written by its name, of a closed set of five', () {
@@ -37,7 +37,7 @@ void main() {
     );
     for (final failure in DependencyFailure.values) {
       expect(
-        (v7Event(
+        (v8Event(
               dependency: CrashDependency(name: 'payments', failure: failure),
             ).toJson()['dependency']!
             as Map)['failure'],
@@ -76,7 +76,7 @@ void main() {
         reason: name,
       );
       expectRefused(
-        v7Event(
+        v8Event(
           dependency: CrashDependency(
             name: name,
             failure: DependencyFailure.error,
@@ -111,7 +111,7 @@ void main() {
         reason: code,
       );
       expectRefused(
-        v7Event(
+        v8Event(
           dependency: CrashDependency(
             name: 'database',
             failure: DependencyFailure.error,

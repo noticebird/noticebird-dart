@@ -83,7 +83,7 @@ FeedbackReport fullReport({
         ],
     diagnostics:
         diagnostics ??
-        FeedbackDiagnostics.build({
+        DiagnosticGroups.build({
           'sync': {
             'lastPullAt': DateTime.utc(2026, 10, 29, 14, 1, 55),
             'outboxPending': 3,
@@ -92,7 +92,7 @@ FeedbackReport fullReport({
             'spaceId': '0b6a4f1e-1c2d-4e3f-8a9b-0c1d2e3f4a5b',
           },
           'subscription': {'tier': 'premium'},
-        }),
+        }, maxBytes: FeedbackReport.maxDiagnosticsBytes),
     attachments:
         attachments ??
         const [
@@ -177,8 +177,9 @@ FeedbackReport worstReport({List<TypedBreadcrumb> trail = const []}) {
     userContext: FeedbackUserContext.check(
       contextOf(FeedbackUserContext.maxEncodedBytes),
     ),
-    diagnostics: FeedbackDiagnostics.build(
+    diagnostics: DiagnosticGroups.build(
       diagnosticsOf(FeedbackReport.maxDiagnosticsBytes),
+      maxBytes: FeedbackReport.maxDiagnosticsBytes,
     ),
     attachments: const [
       FeedbackAttachmentRef(

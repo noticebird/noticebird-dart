@@ -1,4 +1,4 @@
-// The native block (schema 4) as a client builds it: what toJson writes, the
+// The native block (schema 4, its later fields schema 8) as a client builds it: what toJson writes, the
 // marker rule, and NativeCrashInfo.check.
 
 import 'dart:convert';
@@ -11,23 +11,32 @@ import 'support/crash_events.dart';
 /// [metricKitCrash] with any field replaced.
 NativeCrashInfo _crash({
   NativeCrashKind kind = NativeCrashKind.crash,
+  NativeReportSource source = NativeReportSource.metricKit,
   String? machException = 'EXC_BAD_ACCESS',
   String? signal = 'SIGBUS',
   String? code = '0x32',
   String? terminationCode,
   int? durationMs,
   int? bytesWritten,
+  DateTime? lastAliveAt,
+  bool occurredAtEstimated = false,
+  NativeTermination? termination,
+  NativeMainThreadHang? mainThreadHang,
   List<NativeImage>? images,
   List<NativeFrame>? frames,
 }) => NativeCrashInfo(
   kind: kind,
-  source: NativeReportSource.metricKit,
+  source: source,
   machException: machException,
   signal: signal,
   code: code,
   terminationCode: terminationCode,
   durationMs: durationMs,
   bytesWritten: bytesWritten,
+  lastAliveAt: lastAliveAt,
+  occurredAtEstimated: occurredAtEstimated,
+  termination: termination,
+  mainThreadHang: mainThreadHang,
   images: images ?? metricKitCrash.images,
   frames: frames ?? metricKitCrash.frames,
 );
@@ -143,8 +152,8 @@ void main() {
           sanitizedMessage: 'SIGSEGV',
           stackTrace: '<no-app-frames>',
         ),
-        app: v7App,
-        platform: v7Platform,
+        app: v8App,
+        platform: v8Platform,
         routeTemplate: null,
         sessionId: 'run_000640c9e21a4f3b8d17c2a95e04b6f1',
         nativeCrash: metricKitCrash,
@@ -158,7 +167,7 @@ void main() {
 
     test('the marker needs a native block', () {
       expectRefused(
-        v7Event(
+        v8Event(
           exception: const CrashException(
             type: 'StateError',
             sanitizedMessage: 'Bad state',
@@ -363,6 +372,206 @@ void main() {
           ProtocolViolation.invalidValue,
           r'$.native.frames[0].line',
         );
+      }
+    });
+  });
+
+  group('how a run ended (schema 8)', () {
+    final fatal = NativeCrashKind.values.where((kind) => kind.isFatal);
+    final survived = NativeCrashKind.values.where((kind) => !kind.isFatal);
+    final hangStart = DateTime.utc(2026, 7, 11, 10, 14, 50);
+
+    test('is written in UTC beside the block it had', () {
+      final json = _crash(
+        terminationCode: '0x8badf00d',
+        lastAliveAt: hangStart.add(const Duration(seconds: 7)).toLocal(),
+        occurredAtEstimated: true,
+        termination: const NativeTermination(
+          state: NativeTerminationState.recognized,
+          namespace: 'FRONTBOARD',
+        ),
+        mainThreadHang: NativeMainThreadHang(
+          startedAt: hangStart.toLocal(),
+          durationMs: 7000,
+        ),
+      );
+      expect(nativeEvent(json).toJson()['native'], {
+        ...metricKitCrash.toJson(),
+        'terminationCode': '0x8badf00d',
+        'lastAliveAt': '2026-07-11T10:14:57.000Z',
+        'occurredAtEstimated': true,
+        'termination': {'state': 'recognized', 'namespace': 'FRONTBOARD'},
+        'mainThreadHang': {
+          'startedAt': '2026-07-11T10:14:50.000Z',
+          'durationMs': 7000,
+        },
+      });
+    });
+
+    test('the last sign of life may lie before or after occurredAt', () {
+      final occurredAt = nativeEvent().occurredAt;
+      for (final offset in [
+        const Duration(hours: -20),
+        const Duration(hours: 20),
+      ]) {
+        nativeEvent(_crash(lastAliveAt: occurredAt.add(offset))).toJson();
+      }
+    });
+
+    test('a moment the wire cannot write is refused', () {
+      final beyond = DateTime.utc(12026);
+      _expectRefused(
+        _crash(lastAliveAt: beyond),
+        ProtocolViolation.invalidValue,
+        r'$.native.lastAliveAt',
+      );
+      _expectRefused(
+        _crash(
+          mainThreadHang: NativeMainThreadHang(
+            startedAt: beyond,
+            durationMs: 0,
+          ),
+        ),
+        ProtocolViolation.invalidValue,
+        r'$.native.mainThreadHang.startedAt',
+      );
+    });
+
+    test('only a MetricKit report has an estimated occurredAt', () {
+      for (final source in NativeReportSource.values) {
+        final crash = _crash(
+          kind: NativeCrashKind.hang,
+          source: source,
+          occurredAtEstimated: true,
+        );
+        if (source == NativeReportSource.metricKit) {
+          crash.check();
+        } else {
+          _expectRefused(
+            crash,
+            ProtocolViolation.invalidValue,
+            r'$.native.occurredAtEstimated',
+          );
+        }
+      }
+    });
+
+    test('a termination is a fatal MetricKit report\'s only', () {
+      const missing = NativeTermination(state: NativeTerminationState.missing);
+      for (final kind in fatal) {
+        _crash(kind: kind, termination: missing).check();
+        for (final source in [
+          NativeReportSource.exitInfo,
+          NativeReportSource.jvm,
+        ]) {
+          _expectRefused(
+            _crash(kind: kind, source: source, termination: missing),
+            ProtocolViolation.invalidValue,
+            r'$.native.termination',
+          );
+        }
+      }
+      for (final kind in survived) {
+        _expectRefused(
+          _crash(kind: kind, termination: missing),
+          ProtocolViolation.invalidValue,
+          r'$.native.termination',
+        );
+      }
+    });
+
+    test('a termination is recognized exactly when there is a code', () {
+      for (final state in NativeTerminationState.values) {
+        for (final code in ['0x8badf00d', null]) {
+          final crash = _crash(
+            terminationCode: code,
+            termination: NativeTermination(state: state),
+          );
+          if ((state == NativeTerminationState.recognized) == (code != null)) {
+            crash.check();
+          } else {
+            _expectRefused(
+              crash,
+              ProtocolViolation.invalidValue,
+              r'$.native.termination.state',
+            );
+          }
+        }
+      }
+    });
+
+    test('a namespace is a short name in capitals, never the reason', () {
+      NativeCrashInfo named(String namespace) => _crash(
+        termination: NativeTermination(
+          state: NativeTerminationState.unrecognized,
+          namespace: namespace,
+        ),
+      );
+      for (final valid in ['SIGNAL', 'A', 'RUNNINGBOARD_2', 'N' * 32]) {
+        named(valid).check();
+      }
+      for (final invalid in [
+        '',
+        'signal',
+        '_SIGNAL',
+        'N' * 33,
+        'Namespace SIGNAL, Code 11 Segmentation fault: 11',
+        'ANNA@EXAMPLE.COM',
+        'SIGNAL\n',
+      ]) {
+        _expectRefused(
+          named(invalid),
+          ProtocolViolation.invalidValue,
+          r'$.native.termination.namespace',
+        );
+      }
+    });
+
+    test('a hang the process ended in is a fatal kind\'s, and bounded', () {
+      NativeCrashInfo ended(NativeCrashKind kind, int durationMs) => _crash(
+        kind: kind,
+        source: NativeReportSource.exitInfo,
+        mainThreadHang: NativeMainThreadHang(
+          startedAt: hangStart,
+          durationMs: durationMs,
+        ),
+      );
+      for (final kind in fatal) {
+        ended(kind, 0).check();
+        ended(kind, NativeCrashInfo.maxHangDurationMs).check();
+      }
+      for (final kind in survived) {
+        _expectRefused(
+          ended(kind, 7000),
+          ProtocolViolation.invalidValue,
+          r'$.native.mainThreadHang',
+        );
+      }
+      for (final invalid in [-1, NativeCrashInfo.maxHangDurationMs + 1]) {
+        _expectRefused(
+          ended(NativeCrashKind.crash, invalid),
+          ProtocolViolation.invalidValue,
+          r'$.native.mainThreadHang.durationMs',
+        );
+      }
+    });
+
+    test('the SDK\'s own watch reports a hang only', () {
+      for (final kind in NativeCrashKind.values) {
+        final crash = _crash(kind: kind, source: NativeReportSource.hangWatch);
+        if (kind == NativeCrashKind.hang) {
+          expect(nativeEvent(crash).toJson()['native'], {
+            ...metricKitCrash.toJson(),
+            'kind': 'hang',
+            'source': 'hangWatch',
+          });
+        } else {
+          _expectRefused(
+            crash,
+            ProtocolViolation.invalidValue,
+            r'$.native.source',
+          );
+        }
       }
     });
   });

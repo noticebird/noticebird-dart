@@ -26,7 +26,7 @@ description: >
   CaptureOutcome, CaptureResult, discarded, eventIdOf, captureFeedback,
   feedbackMoment, FeedbackMoment, feedback.dart, FeedbackConfig, FeedbackHttpTransport,
   FeedbackKind, FeedbackOutcome, FeedbackDelivered, FeedbackQueued, FeedbackRejected,
-  FeedbackRejection, FeedbackContact, FeedbackUserContext, FeedbackDiagnostics,
+  FeedbackRejection, FeedbackContact, FeedbackUserContext, DiagnosticGroups,
   contextDiagnostics, feedbackContextDiagnostics, onSettled, onFeedbackSettled,
   FeedbackSettled, FeedbackOfflineStore, FileFeedbackOfflineStore, pendingFeedbackCount,
   shouldCapture, filtered, CrashDependency, DependencyFailure, dependencyOf, dependency,

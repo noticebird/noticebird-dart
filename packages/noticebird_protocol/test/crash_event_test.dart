@@ -11,16 +11,16 @@ import 'support/crash_events.dart';
 void main() {
   group('toJson', () {
     test('the fixture built from its values is the fixture', () {
-      expect(v7Event().toJson(), v7Fixture());
+      expect(v8Event().toJson(), v8Fixture());
     });
 
     test('writes the current schema version', () {
-      expect(CrashEvent.schemaVersion, 7);
-      expect(v7Event().toJson()['schemaVersion'], CrashEvent.schemaVersion);
+      expect(CrashEvent.schemaVersion, 8);
+      expect(v8Event().toJson()['schemaVersion'], CrashEvent.schemaVersion);
     });
 
     test('toCanonicalJson encodes toJson', () {
-      final event = v7Event(
+      final event = v8Event(
         extra: const {
           'zone': 'eu',
           'attempt': {'retry': true, 'count': 2},
@@ -31,7 +31,7 @@ void main() {
     });
 
     test('an event without its optional fields leaves them out', () {
-      final json = v7Event(
+      final json = v8Event(
         routeTemplate: null,
         user: null,
         tags: const {},
@@ -49,6 +49,7 @@ void main() {
       expect(json.keys, isNot(contains('groupingKey')));
       expect(json.keys, isNot(contains('breadcrumbDrops')));
       expect(json.keys, isNot(contains('dependency')));
+      expect(json.keys, isNot(contains('diagnostics')));
     });
   });
 
@@ -65,7 +66,7 @@ void main() {
   group('every rule of an event', () {
     test('the event id has a UUID\'s shape', () {
       expectRefused(
-        v7Event(eventId: 'not-an-event-id'),
+        v8Event(eventId: 'not-an-event-id'),
         ProtocolViolation.invalidValue,
         r'$.eventId',
       );
@@ -107,7 +108,7 @@ void main() {
         ),
       ]) {
         expectRefused(
-          v7Event(exception: exception),
+          v8Event(exception: exception),
           ProtocolViolation.invalidValue,
           '\$.exception.$field',
         );
@@ -126,7 +127,7 @@ void main() {
         refusedWith(ProtocolViolation.invalidValue, r'$.app.name'),
       );
       expectRefused(
-        v7Event(app: longName),
+        v8Event(app: longName),
         ProtocolViolation.invalidValue,
         r'$.app.name',
       );
@@ -141,17 +142,17 @@ void main() {
         refusedWith(ProtocolViolation.invalidValue, r'$.platform.osVersion'),
       );
       expectRefused(
-        v7Event(platform: noOs),
+        v8Event(platform: noOs),
         ProtocolViolation.invalidValue,
         r'$.platform.osVersion',
       );
-      v7App.check();
-      v7Platform.check();
+      v8App.check();
+      v8Platform.check();
     });
 
     test('the session id matches its pattern', () {
       expectRefused(
-        v7Event(sessionId: 'short'),
+        v8Event(sessionId: 'short'),
         ProtocolViolation.invalidValue,
         r'$.sessionId',
       );
@@ -163,7 +164,7 @@ void main() {
         '/${'a' * CrashEvent.maxRouteTemplateLength}',
       ]) {
         expectRefused(
-          v7Event(routeTemplate: route),
+          v8Event(routeTemplate: route),
           ProtocolViolation.invalidValue,
           r'$.routeTemplate',
         );
@@ -176,7 +177,7 @@ void main() {
         refusedWith(ProtocolViolation.invalidValue, r'$.user'),
       );
       expectRefused(
-        v7Event(user: const CrashUser()),
+        v8Event(user: const CrashUser()),
         ProtocolViolation.invalidValue,
         r'$.user',
       );
@@ -191,7 +192,7 @@ void main() {
         (const CrashUser(name: ''), 'name'),
       ]) {
         expectRefused(
-          v7Event(user: user),
+          v8Event(user: user),
           ProtocolViolation.invalidValue,
           '\$.user.$field',
         );
@@ -206,12 +207,12 @@ void main() {
 
     test('a tag is a bounded scalar', () {
       expectRefused(
-        v7Event(tags: {AllowedTag.feature: 'x' * (maxTagValueLength + 1)}),
+        v8Event(tags: {AllowedTag.feature: 'x' * (maxTagValueLength + 1)}),
         ProtocolViolation.oversized,
         r'$.tags.feature',
       );
       expectRefused(
-        v7Event(
+        v8Event(
           tags: const {
             AllowedTag.feature: {'patient': 'forbidden'},
           },
@@ -221,7 +222,7 @@ void main() {
       );
       for (final number in [double.nan, double.infinity, -double.infinity]) {
         expectRefused(
-          v7Event(tags: {AllowedTag.retryCount: number}),
+          v8Event(tags: {AllowedTag.retryCount: number}),
           ProtocolViolation.invalidValue,
           r'$.tags.retryCount',
         );
@@ -237,7 +238,7 @@ void main() {
         true,
       ]) {
         expect(isTagValue(value), isTrue, reason: '$value');
-        v7Event(tags: {AllowedTag.feature: value}).toJson();
+        v8Event(tags: {AllowedTag.feature: value}).toJson();
       }
       for (final value in <TagScalar>[
         'x' * (maxTagValueLength + 1),
@@ -249,7 +250,7 @@ void main() {
       ]) {
         expect(isTagValue(value), isFalse, reason: '$value');
         expect(
-          () => v7Event(tags: {AllowedTag.feature: value}).toJson(),
+          () => v8Event(tags: {AllowedTag.feature: value}).toJson(),
           throwsA(isA<ProtocolException>()),
         );
       }
@@ -311,12 +312,12 @@ void main() {
       for (final MapEntry(key: name, value: (extra, violation, path))
           in cases.entries) {
         expect(
-          v7Event(extra: extra).toJson,
+          v8Event(extra: extra).toJson,
           refusedWith(violation, path),
           reason: name,
         );
       }
-      v7Event(
+      v8Event(
         extra: const {
           'http_status': 503,
           'request': {
@@ -330,10 +331,10 @@ void main() {
 
     test('at most 50 breadcrumbs, each checked as its check does', () {
       expectRefused(
-        v7Event(
+        v8Event(
           breadcrumbs: List.filled(
             CrashEvent.maxBreadcrumbs + 1,
-            v7Breadcrumb(),
+            v8Breadcrumb(),
           ),
         ),
         ProtocolViolation.oversized,
@@ -341,26 +342,26 @@ void main() {
       );
       for (final (breadcrumb, violation, path) in [
         (
-          v7Breadcrumb(action: 'Route.Push'),
+          v8Breadcrumb(action: 'Route.Push'),
           ProtocolViolation.invalidValue,
           r'$.breadcrumbs[].action',
         ),
         (
-          v7Breadcrumb(details: {'route': 'r' * 65}),
+          v8Breadcrumb(details: {'route': 'r' * 65}),
           ProtocolViolation.oversized,
           r'$.breadcrumbs[].details.route',
         ),
       ]) {
         expect(breadcrumb.check, refusedWith(violation, path));
-        expectRefused(v7Event(breadcrumbs: [breadcrumb]), violation, path);
+        expectRefused(v8Event(breadcrumbs: [breadcrumb]), violation, path);
       }
-      v7Breadcrumb().check();
+      v8Breadcrumb().check();
     });
 
     test('the breadcrumbs take at most 16 KiB together', () {
       // Steps of about 400 bytes: 50 or fewer of them, each under 512
       // bytes, already take more than 16 KiB together.
-      final step = v7Breadcrumb(
+      final step = v8Breadcrumb(
         message: 'm' * 200,
         details: {for (var i = 0; i < 3; i++) 'name$i': 'v' * 40},
       );
@@ -372,14 +373,14 @@ void main() {
         TypedBreadcrumb.trailBytes(atLimit),
         lessThanOrEqualTo(CrashEvent.maxBreadcrumbsBytes),
       );
-      v7Event(breadcrumbs: atLimit).toJson();
+      v8Event(breadcrumbs: atLimit).toJson();
       final over = List.filled(fitting + 1, step);
       expect(
         TypedBreadcrumb.trailBytes(over),
         greaterThan(CrashEvent.maxBreadcrumbsBytes),
       );
       expectRefused(
-        v7Event(breadcrumbs: over),
+        v8Event(breadcrumbs: over),
         ProtocolViolation.oversized,
         r'$.breadcrumbs',
       );
@@ -387,7 +388,7 @@ void main() {
 
     test('breadcrumbDrops counts what the client left out', () {
       expect(
-        v7Event(
+        v8Event(
           breadcrumbDrops: const BreadcrumbDrops(stepsDropped: 2),
         ).toJson()['breadcrumbDrops'],
         {'detailsDropped': 0, 'stepsDropped': 2},
@@ -398,7 +399,7 @@ void main() {
         BreadcrumbDrops(stepsDropped: -1),
       ]) {
         expectRefused(
-          v7Event(breadcrumbDrops: drops),
+          v8Event(breadcrumbDrops: drops),
           ProtocolViolation.invalidValue,
           r'$.breadcrumbDrops',
         );
@@ -412,7 +413,7 @@ void main() {
 
     test('the encoded event is at most 64 KiB', () {
       expectRefused(
-        v7Event(
+        v8Event(
           extra: {
             for (var i = 0; i < 4; i++)
               'k$i': List.filled(20, 'x' * CrashEvent.maxExtraStringLength),

@@ -321,7 +321,7 @@ final class NoticebirdClient {
   ///
   /// [diagnostics] are content-free values, in named groups of named
   /// values: a bool, a finite number, an enum (its name), a [DateTime], a
-  /// UUID or a token ([FeedbackDiagnostics.tokenPattern]). What the report
+  /// UUID or a token ([DiagnosticGroups.tokenPattern]). What the report
   /// does not take is left out when it is sent ([captureFeedback]). Never
   /// throws.
   FeedbackMoment feedbackMoment({

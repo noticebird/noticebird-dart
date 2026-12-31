@@ -1,3 +1,40 @@
+## 0.11.0
+
+Moves with `noticebird`, `noticebird_flutter` and `noticebird_native` 0.11.0.
+The crash event's schema moves to 8; the feedback report's (3) is unchanged.
+
+An app on 0.11.0 sends crash schema 8, which only a platform that reads it
+accepts: an older platform refuses the event as an unsupported schema
+version. The hosted platform reads schema 8 before 0.11.0 is meant for
+release use.
+
+Breaking changes:
+
+- `FeedbackDiagnostics` is `DiagnosticGroups`, since a crash event carries the
+  same groups: `build` takes the bytes they may have (`maxBytes:`, for a
+  report `FeedbackReport.maxDiagnosticsBytes`), and
+  `FeedbackReport.maxDiagnosticGroups` and `maxDiagnosticValues` are
+  `DiagnosticGroups.maxGroups` and `maxValues`. It and the `DiagnosticValue`
+  types are exported by `noticebird_protocol.dart` as well as `feedback.dart`.
+- `NativeReportSource` has a fourth value, `hangWatch` (the SDK's own watch of
+  the main thread, for a `hang` only): a `switch` over it needs a case.
+
+Changes:
+
+- `CrashEvent.schemaVersion` is 8, and `CrashEvent.diagnostics` holds the
+  app's own diagnostics groups, at most `CrashEvent.maxDiagnosticsBytes`
+  (4 KiB) encoded, only on an event with a `native` block.
+- `NativeCrashInfo` says how a run ended: `lastAliveAt`, the last moment the
+  app is known to have lived; `occurredAtEstimated`, for a MetricKit report
+  whose time is a rough one; `termination` (`NativeTermination`: a
+  `NativeTerminationState` and the reason's `namespace`), for a fatal
+  MetricKit report, `recognized` exactly when `terminationCode` is set; and
+  `mainThreadHang` (`NativeMainThreadHang`: `startedAt`, `durationMs`), the
+  hang a fatal one ended in. `NativeCrashInfo.check` refuses each outside its
+  rules.
+- `DiagnosticGroups.check` and `DiagnosticGroups.toJson`: the check of typed
+  groups, and their wire form.
+
 ## 0.10.1
 
 Moves with `noticebird_flutter` and `noticebird_native` 0.10.1, whose examples

@@ -10,14 +10,17 @@ client writes, canonical JSON, a writer that checks an event before it
 returns it (`toJson`, `toCanonicalJson`, at most 64 KiB), the checks of a
 single value (`AppMetadata.check`, `PlatformMetadata.check`,
 `CrashUser.check`, `TypedBreadcrumb.check`, `NativeCrashInfo.check`,
-`CrashDependency.check`), and the `PrivacyPatterns` a client redacts by.
+`CrashDependency.check`, `DiagnosticGroups.check`), and the `PrivacyPatterns` a client redacts by.
 
-A crash event (schema 7) carries allowlisted scalar tags, breadcrumbs (a
+A crash event (schema 8) carries allowlisted scalar tags, breadcrumbs (a
 message first, with optional details: `TypedBreadcrumb`), bounded
 free-form `extra` context, a bounded explicit `user` object, an optional,
 fully enumerated `native` block for crashes the operating system reported
-about an earlier run (frames as image offsets, never absolute addresses),
-an optional `groupingKey`, the app's own grouping of an event, and an
+about an earlier run (frames as image offsets, never absolute addresses;
+when the app last lived, how the report names the reason it ended, and the
+main-thread hang it ended in), with that block optional `diagnostics`
+(`DiagnosticGroups`: groups of content-free values, at most 4 KiB), an
+optional `groupingKey`, the app's own grouping of an event, and an
 optional `dependency` (`CrashDependency`: the service that failed, a
 `DependencyFailure`, and its own code), which the app declares. A client
 writes the current schema version. The project, environment, and privacy
@@ -30,6 +33,6 @@ named limits and patterns of its fields, a writer that checks the report
 before it returns it (`toJson`, `toJsonString`, at most 64 KiB), the checks
 of a single value (`FeedbackReport.checkContactEmail`, `checkLocale`,
 `checkRouteTemplate`, `checkTrailItem`), and the checks of a host's own
-values, `FeedbackUserContext.check` and `FeedbackDiagnostics.build`.
+values, `FeedbackUserContext.check` and `DiagnosticGroups.build`.
 
 The platform checks every event and report again when it arrives.
