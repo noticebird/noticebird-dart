@@ -4,6 +4,8 @@ import 'dart:io';
 
 import 'package:noticebird/noticebird.dart';
 
+import 'moment.dart';
+
 /// This engine's entry in the run ledger (the native contract), and the reader
 /// of the whole ledger.
 ///
@@ -215,8 +217,20 @@ NativeRecordedRun? _readRun(
       appBuild: appBuild is String ? appBuild : null,
       isCurrent: runId == currentRunId,
       reportable: debugBuild != true || includeDebugBuilds,
+      aliveAt: _readAlive(File('${directory.path}/alive.json')),
       engines: List.unmodifiable(engines),
     );
+  } catch (_) {
+    return null;
+  }
+}
+
+/// The sign of life the native hang watch wrote last, or null when there is
+/// none that reads, which costs only itself.
+DateTime? _readAlive(File file) {
+  try {
+    final json = _readJson(file);
+    return json?['version'] == 1 ? momentFromEpochMs(json!['aliveAtMs']) : null;
   } catch (_) {
     return null;
   }
@@ -248,22 +262,12 @@ NativeEngineRecord? _readEngine(File file) {
       breadcrumbDrops:
           _readDrops(json['breadcrumbDrops']) +
           BreadcrumbDrops(stepsDropped: written.length - breadcrumbs.length),
-      updatedAt: _readMoment(json['updatedAtMs']),
+      updatedAt: momentFromEpochMs(json['updatedAtMs']),
     );
   } catch (_) {
     return null;
   }
 }
-
-/// The moment [value] gives in milliseconds since the epoch, or null when it
-/// is none a report can carry, which costs only the moment.
-DateTime? _readMoment(Object? value) =>
-    value is int && value >= 0 && value <= _lastMomentMs
-    ? DateTime.fromMillisecondsSinceEpoch(value, isUtc: true)
-    : null;
-
-/// The end of the year 9999, the last a timestamp of the protocol can name.
-const _lastMomentMs = 253402300799999;
 
 /// The app metadata an engine file holds, as `AppMetadata.toJson` wrote it,
 /// checked by the protocol; throws for anything else.

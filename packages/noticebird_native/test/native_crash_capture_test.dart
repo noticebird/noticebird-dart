@@ -150,7 +150,7 @@ void main() {
     bool supported = true,
     bool debugBuild = false,
     bool includeDebugBuilds = false,
-    bool hangs = false,
+    bool hangs = true,
     bool diskWrites = false,
     bool Function()? bindingReady,
     DateTime Function()? clock,
@@ -191,9 +191,9 @@ void main() {
     expect(nativeMethodChannelName, 'noticebird_native');
     expect(nativeEventChannelName, 'noticebird_native/arrivals');
     const contract = MethodChannel('noticebird_native');
-    final calls = <String>[];
+    final calls = <MethodCall>[];
     messenger.setMockMethodCallHandler(contract, (call) async {
-      calls.add(call.method);
+      calls.add(call);
       return null;
     });
     addTearDown(() => messenger.setMockMethodCallHandler(contract, null));
@@ -203,21 +203,27 @@ void main() {
 
     await collector.start(run());
 
-    expect(calls, ['start']);
+    expect(calls.map((call) => call.method), ['start']);
+    // What an app gets that names no option.
+    expect(calls.single.arguments, {
+      'strict': false,
+      'hangs': true,
+      'diskWrites': false,
+    });
   });
 
   test(
     'start sends the options and records this engine in the ledger',
     () async {
-      final collector = capture(hangs: true);
+      final collector = capture(hangs: false, diskWrites: true);
       await collector.start(run(profile: CrashPrivacyProfile.regulatedStrict));
 
       final start = native.calls.single;
       expect(start.method, 'start');
       expect(start.arguments, {
         'strict': true,
-        'hangs': true,
-        'diskWrites': false,
+        'hangs': false,
+        'diskWrites': true,
       });
       final engines = Directory('${root.path}/runs/${'a' * 32}')
           .listSync()

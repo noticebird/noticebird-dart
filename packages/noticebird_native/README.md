@@ -28,9 +28,10 @@ only records its run. A host that builds its client itself passes
 
 | Platform | Source |
 |---|---|
-| iOS 15+ | MetricKit crash diagnostics; hang and disk-write diagnostics with `hangs: true` / `diskWrites: true` |
+| iOS 15+ | MetricKit crash and hang diagnostics; disk-write diagnostics with `diskWrites: true` |
 | Android 11+ (API 30) | `ApplicationExitInfo`: native crashes (tombstone frames from API 31), ANR kills, foreground low-memory kills, and a foreground `SIGKILL` as a probable one (`ProbableLowMemoryKill`) |
 | Android, every API level | Uncaught JVM exceptions, through a handler that chains to the previous one |
+| iOS and Android | A watch of the main thread, in the foreground: a hang of two seconds or more, at most three a run, and the hang a crashed run ended in. `hangs: false` turns it off, with MetricKit's hang diagnostics |
 | Web, desktop | Inert |
 
 Nothing of this package runs inside a crashing process, except the JVM

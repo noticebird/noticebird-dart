@@ -10,7 +10,7 @@ import 'protocol_exception.dart';
 const String nativeStackTraceMarker = '<native>';
 
 /// What ended the process, or — for [hang] and [diskWriteException] — what
-/// the operating system diagnosed while it lived on.
+/// was diagnosed while it lived.
 enum NativeCrashKind {
   /// A signal, a Mach exception, or an uncaught Objective-C, Swift or JVM
   /// exception.
@@ -25,14 +25,15 @@ enum NativeCrashKind {
   /// Killed for memory while in the foreground.
   memoryKill,
 
-  /// The main thread hung; the app lived on.
+  /// The main thread hung. The app lived on, or was ended in the hang without
+  /// a report of the system that says how.
   hang,
 
   /// The app wrote more to disk than the system allows; it lived on.
   diskWriteException;
 
-  /// Whether the process died of it. [hang] and [diskWriteException] are
-  /// diagnostics of a process that kept running.
+  /// Whether the report says that the process died of it; a [hang] and a
+  /// [diskWriteException] are diagnostics.
   bool get isFatal => this != hang && this != diskWriteException;
 }
 

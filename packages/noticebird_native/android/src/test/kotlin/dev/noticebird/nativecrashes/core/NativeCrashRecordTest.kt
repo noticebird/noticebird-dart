@@ -130,6 +130,37 @@ class NativeCrashRecordTest {
         )
         for (build in invalid) assertThrows(IllegalArgumentException::class.java) { build() }
     }
+
+    @Test
+    fun `the hang a crash ended in is kept, and does not change its id`() {
+        val record = nativeCrash().copy(mainThreadHang = MainThreadHang(1_758_787_270_000, 7_000))
+        assertEquals(nativeCrash().recordId, record.recordId)
+        assertEquals(record, NativeCrashRecord.fromContentJson(record.contentJson()))
+
+        val broken = listOf(
+            "7 s",
+            mapOf("startedAtMs" to 1L),
+            mapOf("startedAtMs" to 1L, "durationMs" to 600_001L),
+            mapOf("startedAtMs" to -1L, "durationMs" to 1L),
+        )
+        for (hang in broken) {
+            val read = NativeCrashRecord.fromContentJson(nativeCrash().contentJson() + ("mainThreadHang" to hang))
+            assertEquals(nativeCrash(), read)
+        }
+    }
+
+    @Test
+    fun `the hang watch reports a hang only, and a hang ends in none`() {
+        assertThrows(IllegalArgumentException::class.java) {
+            NativeCrashRecord(kind = RecordKind.ANR, source = RecordSource.HANG_WATCH, occurredAtMs = 1)
+        }
+        val hang = NativeCrashRecord(kind = RecordKind.HANG, source = RecordSource.HANG_WATCH, occurredAtMs = 1)
+        assertThrows(IllegalArgumentException::class.java) { hang.copy(mainThreadHang = MainThreadHang(1, 1)) }
+        val read = NativeCrashRecord.fromContentJson(
+            hang.contentJson() + ("mainThreadHang" to MainThreadHang(1, 1).toJson()),
+        )
+        assertEquals(hang, read)
+    }
 }
 
 class JsonTest {

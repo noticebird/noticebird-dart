@@ -1,5 +1,7 @@
 import 'package:noticebird/noticebird.dart';
 
+import 'moment.dart';
+
 /// The record version this package reads (the native contract).
 const nativeCrashRecordVersion = 1;
 
@@ -37,13 +39,15 @@ final _exceptionClassPattern = RegExp(r'^[A-Za-z0-9_$.]{1,160}$');
 /// own [NativeCrashInfo.check], so a record that decodes here builds a valid
 /// event.
 ///
-/// Only `termination` never rejects the record: one that does not read is
-/// left out, and the core leaves out one the protocol refuses.
+/// Only `termination` and `mainThreadHang` never reject the record: one that
+/// does not read is left out, and the core leaves out one the protocol
+/// refuses.
 NativeCrashRecord? decodeNativeCrashRecord(Object? value) {
   try {
     if (value is! Map) return null;
     final json = Map<String, Object?>.from(value);
     final termination = _termination(json.remove('termination'));
+    final mainThreadHang = _mainThreadHang(json.remove('mainThreadHang'));
     // Unknown keys and explicit nulls both mean a writer that does not
     // follow the contract: an unknown value is omitted, never null.
     if (json.entries.any(
@@ -109,6 +113,7 @@ NativeCrashRecord? decodeNativeCrashRecord(Object? value) {
       appVersion: _optionalString(json, 'appVersion'),
       appBuild: _optionalString(json, 'appBuild'),
       foreground: foreground as bool?,
+      mainThreadHang: mainThreadHang,
     );
     // The enumerated fields follow the protocol's own rules: check them
     // where they will be checked anyway, but now, so a bad record is
@@ -151,6 +156,20 @@ NativeTermination? _termination(Object? value) {
     state: state,
     namespace: namespace is String ? namespace : null,
   );
+}
+
+/// The open hang a record holds, or null when it holds none that reads.
+NativeMainThreadHang? _mainThreadHang(Object? value) {
+  if (value case {
+    'startedAtMs': final int startedAtMs,
+    'durationMs': final int durationMs,
+  }) {
+    final startedAt = momentFromEpochMs(startedAtMs);
+    return startedAt == null
+        ? null
+        : NativeMainThreadHang(startedAt: startedAt, durationMs: durationMs);
+  }
+  return null;
 }
 
 const _imageKeys = {'name', 'inApp', 'debugId', 'arch'};

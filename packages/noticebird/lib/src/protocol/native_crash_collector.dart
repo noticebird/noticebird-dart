@@ -105,6 +105,7 @@ final class NativeCrashRecord {
     this.appVersion,
     this.appBuild,
     this.foreground,
+    this.mainThreadHang,
   });
 
   /// SHA-256 over the normalized report: the same report always has the same
@@ -133,8 +134,10 @@ final class NativeCrashRecord {
   final List<NativeImage> images;
   final List<NativeFrame> frames;
 
-  /// The crashed run's native run id when the OS reported it (Android's
-  /// process state summary, or the JVM handler of that run).
+  /// The native run id of the run the report is of, when the collector knows
+  /// it: the OS named it (Android's process state summary), the run's own JVM
+  /// handler or hang watch wrote the report, or the collector matched it to a
+  /// hang that run's watch saw.
   final String? runId;
 
   /// The crashed process's id (iOS 17+, Android).
@@ -146,6 +149,10 @@ final class NativeCrashRecord {
 
   /// Whether the app was in the foreground when it died, when the OS says.
   final bool? foreground;
+
+  /// The hang the run ended in, when its main thread had stopped answering
+  /// and this report, of a fatal kind, says how the run ended.
+  final NativeMainThreadHang? mainThreadHang;
 }
 
 /// One claimed batch: the reports and the run ledger they are attributed
@@ -168,6 +175,7 @@ final class NativeRecordedRun {
     this.appBuild,
     this.isCurrent = false,
     this.reportable = true,
+    this.aliveAt,
     this.engines = const [],
   });
 
@@ -179,22 +187,27 @@ final class NativeRecordedRun {
   final String? appVersion;
   final String? appBuild;
 
-  /// Whether this is the run that is delivering now. A report never belongs
-  /// to it unless the OS names it exactly.
+  /// Whether this is the run that is delivering now. A report belongs to it
+  /// only by its run id or, for a hang or a disk write it lived through, its
+  /// process id: never by its time or its build.
   final bool isCurrent;
 
   /// False for a run whose reports the collector's policy excludes — a debug
   /// build, unless the host opted in. A report attributed to it is dropped:
   /// attributing first keeps it from landing on another run.
   final bool reportable;
+
+  /// The last sign of life the native side wrote, outside Dart, so also while
+  /// the main thread did not answer; null when it wrote none.
+  final DateTime? aliveAt;
   final List<NativeEngineRecord> engines;
 
-  /// The run's last sign of life: the last time one of its [engines] was
-  /// recorded, or its start.
-  DateTime get lastAliveAt => engines
-      .map((engine) => engine.updatedAt)
-      .nonNulls
-      .fold(startedAt, (last, at) => at.isAfter(last) ? at : last);
+  /// The run's last sign of life: the last of [aliveAt], the times its
+  /// [engines] were recorded, and its start.
+  DateTime get lastAliveAt => [
+    aliveAt,
+    ...engines.map((e) => e.updatedAt),
+  ].nonNulls.fold(startedAt, (last, at) => at.isAfter(last) ? at : last);
 }
 
 /// One engine's record of its run: the context a native report of the run

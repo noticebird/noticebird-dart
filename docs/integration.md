@@ -797,7 +797,7 @@ Add `noticebird_native` beside `noticebird_flutter`, at the same tag (§1).
 ```dart
 await NoticebirdFlutter.start(
   // …
-  nativeCrashes: NativeCrashCapture(), // hangs: false, diskWrites: false,
+  nativeCrashes: NativeCrashCapture(), // hangs: true, diskWrites: false,
                                        // includeDebugBuilds: false
 );
 ```
@@ -816,9 +816,10 @@ await NoticebirdFlutter.start(
 
 | | Captured | Not captured |
 |---|---|---|
-| iOS 15+ | MetricKit crash diagnostics (signals, Mach exceptions, uncaught Objective-C/Swift exceptions, watchdog kills `0x8badf00d`); with `hangs: true` hang diagnostics, with `diskWrites: true` disk-write exceptions | Out-of-memory (jetsam) kills; crash-on-launch loops (likely never delivered); iOS 14 and older (inert). iOS 17.2–17.5 has a reported MetricKit bug that withholds diagnostics on relaunch. |
+| iOS 15+ | MetricKit crash diagnostics (signals, Mach exceptions, uncaught Objective-C/Swift exceptions, watchdog kills `0x8badf00d`) and hang diagnostics; with `diskWrites: true` disk-write exceptions | Out-of-memory (jetsam) kills; crash-on-launch loops (likely never delivered); iOS 14 and older (inert). iOS 17.2–17.5 has a reported MetricKit bug that withholds diagnostics on relaunch. |
 | Android 11+ (API 30) | Native crashes (from API 31 with the tombstone's frames), ANR kills (main thread), low-memory kills while foreground or visible, and a `SIGKILL` in the foreground as a probable low-memory kill (what some vendors' low-memory killers leave instead) | Background low-memory kills (normal lifecycle), other signals, user-requested and self exits |
 | Android, every API level | Uncaught JVM exceptions, through a handler that chains to whatever was installed before | Native crashes and ANRs below API 30 |
+| iOS and Android | Hangs of the main thread in the foreground (below) | Hangs shorter than two seconds, or in the background |
 | Web, desktop | — (the collector is inert) | |
 
 Nothing of it runs inside the crashing process except the JVM handler, which
@@ -827,10 +828,46 @@ are excluded by default (`includeDebugBuilds: false`): a debug build run
 outside the debugger crashes on JIT code by design, and a crash of a debug run
 is dropped even when a later release run delivers it.
 
+### Hangs
+
+Flutter runs Dart on the main thread, so an endless loop in Dart, a long
+synchronous call and a blocked platform thread are the same thing: an app that
+answers nobody. While the app is in the foreground, the collector asks the main
+thread every half second, from a thread of its own, to answer. No answer for two
+seconds is a hang.
+
+- **The app recovers**: one event of kind `hang` with how long it lasted, a
+  warning. The watch reports at most three a run.
+- **The app is ended in the hang** (a watchdog kill, an ANR, a crash, the user
+  who swipes it away): the crash event of that run says when the hang began and
+  how long it had lasted (`mainThreadHang`). When the system reports nothing, the
+  hang itself becomes the event: at the next start on Android; on iOS a day after
+  the next start, since MetricKit may still deliver, or sooner when the app was
+  started four times since.
+- **One hang, one event.** Where the system reports the same hang, its report
+  goes first, since its stack says more: on Android an ANR, on iOS MetricKit's
+  hang diagnostic. A hang the app recovered from therefore waits on iOS too, for
+  the same day after the next start.
+- **The stack.** An ANR's holds the native frames too, Dart's among them. The
+  watch's own on Android holds the Java and Kotlin frames only: a hang in Dart
+  shows the frames that called the engine. On iOS the watch takes no stack: it
+  would have to stop the main thread to walk it, and a thread stopped while it
+  holds a lock the walk needs leaves the app hanging for good. There the stack
+  comes from MetricKit, and a hang only the watch saw has none.
+- **The steps before it** are in the trail, up to at most 500 ms before the main
+  thread stopped answering. The route and the trail are the run's last ones: of a
+  hang the app recovered from, they may be from after it.
+- **Time the whole process stood still** (suspended, or stopped in a debugger) is
+  no hang and is not counted.
+
+`NativeCrashCapture(hangs: false)` turns the watch off on both platforms, and
+MetricKit's hang diagnostics with it. Crashes, watchdog kills and ANRs are
+reported either way, then without `mainThreadHang`.
+
 ### What a native event carries
 
 - `severity: fatal`, `handled: false` for crashes and kills; `warning`,
-  `handled: true` for hangs and disk writes (the app lived on).
+  `handled: true` for hangs and disk writes.
 - A fixed exception type (`EXC_BAD_ACCESS/SIGBUS`, `SIGSEGV`, the exception
   class, `WatchdogTermination`, `ApplicationNotResponding`, `LowMemoryKill`,
   `ProbableLowMemoryKill` for a foreground `SIGKILL` (its `native` block names
@@ -838,7 +875,9 @@ is dropped even when a later release run delivers it.
   an exception's own message goes through the sanitizer. Under
   `regulatedStrict` the message is the type.
 - The **crashed run's** app, platform, session, route and trail — not the
-  current run's; the app may have been updated since. A report with a process
+  current run's; the app may have been updated since. A hang the app lived
+  through may be delivered by the run it happened in, and then carries that
+  run's. A report with a process
   id (iOS 17 and later, Android) belongs to the run with that id; when the
   device no longer knows that run, the event goes without a route and a trail.
   A report that matches no known build is dropped rather than filed under the
@@ -852,10 +891,12 @@ is dropped even when a later release run delivers it.
   dates a report by the start of the period it covers, which can lie before
   the crash and before the run itself: such an event says
   `occurredAtEstimated`. `lastAliveAt` is the last moment the run is known to
-  have lived: when the SDK last wrote down its state (at a step, a change of
+  have lived: the last sign of the hang watch, every five seconds in the
+  foreground, or when the SDK last wrote down its state (at a step, a change of
   route or a change between foreground and background), or its start. An app
-  that did nothing for a while may have lived longer. It is absent when the
-  crashed run is not known.
+  that did nothing for a while in the background, or without the hang watch, may
+  have lived longer. It is absent when the crashed run is not known, or lives
+  on after a hang.
 - **Why it ended**, for a crash on iOS: `termination` says whether the system
   gave a reason and whether the SDK could read its code (`recognized`, with
   the `terminationCode`; `unrecognized`; `missing`), and names the reason's
@@ -870,8 +911,8 @@ is dropped even when a later release run delivers it.
   window, are capped at 10 per launch, and `shouldCapture` is asked with the
   `NativeCrashRecord`.
 
-On the device the collector keeps an inbox (≤ 20 reports, ≤ 30 days, deleted
-once delivered) and a run ledger (≤ 5 runs, ≤ 16 KB per engine), both in
+On the device the collector keeps an inbox (≤ 20 reports, hangs and disk writes
+the first to go, ≤ 30 days, deleted once delivered) and a run ledger (≤ 5 runs, ≤ 16 KB per engine), both in
 app-private storage excluded from backups; under `regulatedStrict` no trail is
 persisted. When the host stops starting native capture (the argument is
 removed), the native side purges both after three launches without it.

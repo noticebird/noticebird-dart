@@ -105,6 +105,50 @@ void main() {
     expect(record.termination!.toJson(), {'state': 'missing'});
   });
 
+  test('a hang of the hang watch decodes, as no other kind', () {
+    final hang = {
+      'recordVersion': 1,
+      'recordId': 'ab' * 32,
+      'kind': 'hang',
+      'source': 'hangWatch',
+      'occurredAtMs': 1790325677000,
+      'durationMs': 3200,
+      'frames': [
+        {'symbol': 'com.example.Foo.bar', 'line': 42},
+      ],
+      'runId': 'c' * 32,
+      'foreground': true,
+    };
+    expect(decodeNativeCrashRecord(hang)!.source, NativeReportSource.hangWatch);
+    expect(
+      decodeNativeCrashRecord({...hang, 'kind': 'crash'}..remove('durationMs')),
+      isNull,
+    );
+  });
+
+  test('the hang a crash ended in decodes, and one that does not read costs '
+      'only itself', () {
+    NativeCrashRecord decode(Object? hang) =>
+        decodeNativeCrashRecord({...validRecord(), 'mainThreadHang': hang})!;
+    expect(
+      decode({
+        'startedAtMs': 1790325670000,
+        'durationMs': 7000,
+      }).mainThreadHang!.toJson(),
+      {'startedAt': '2026-09-25T08:41:10.000Z', 'durationMs': 7000},
+    );
+    for (final hang in [
+      null,
+      7000,
+      <String, Object?>{},
+      {'startedAtMs': 1790325670000},
+      {'startedAtMs': -1, 'durationMs': 7000},
+      {'startedAtMs': 1790325670000, 'durationMs': '7000'},
+    ]) {
+      expect(decode(hang).mainThreadHang, isNull, reason: '$hang');
+    }
+  });
+
   test('a record noticebird_native 0.10.1 wrote decodes without a '
       'termination', () {
     final record = decodeNativeCrashRecord(

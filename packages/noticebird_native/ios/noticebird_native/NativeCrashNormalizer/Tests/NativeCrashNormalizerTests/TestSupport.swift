@@ -1,3 +1,4 @@
+import Dispatch
 import Foundation
 import XCTest
 
@@ -100,4 +101,44 @@ func deepChainJSON(depth: Int, perThread: Bool = true, binaryName: String = "Flu
     text += "}"
     text += #"]}]},"diagnosticMetaData":{"exceptionType":1,"signal":11,"platformArchitecture":"arm64"}}"#
     return text
+}
+
+/// A main thread that answers when the test lets it, and the monotonic clock
+/// and the ticks of the hang watch, which the test runs itself.
+final class FakeMainThread {
+    private let lock = NSLock()
+    private var elapsedMs: Int64 = 50_000
+    private var pings: [() -> Void] = []
+    private var scheduled: [(DispatchQueue, () -> Void)] = []
+
+    var mainThread: MainThread {
+        MainThread(
+            elapsedMs: { self.locked { self.elapsedMs } },
+            ping: { answer in self.locked { self.pings.append(answer) } },
+            schedule: { queue, _, work in self.locked { self.scheduled.append((queue, work)) } }
+        )
+    }
+
+    var pingCount: Int { locked { pings.count } }
+    var scheduledCount: Int { locked { scheduled.count } }
+
+    func pass(_ ms: Int64) { locked { elapsedMs += ms } }
+
+    /// Answers the last ping.
+    func answer() { locked { pings.last }?() }
+
+    /// Runs what is scheduled, on its queue, and waits for it.
+    func runScheduled() {
+        let due = locked { () -> [(DispatchQueue, () -> Void)] in
+            defer { scheduled = [] }
+            return scheduled
+        }
+        for (queue, work) in due { queue.sync(execute: work) }
+    }
+
+    private func locked<T>(_ work: () -> T) -> T {
+        lock.lock()
+        defer { lock.unlock() }
+        return work()
+    }
 }

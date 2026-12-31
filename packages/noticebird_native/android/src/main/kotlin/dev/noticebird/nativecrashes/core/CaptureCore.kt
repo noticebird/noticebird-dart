@@ -9,6 +9,15 @@ internal interface CapturePlatform {
 
     fun nowMs(): Long
 
+    /** A clock that never jumps and stands still while the device sleeps. */
+    fun elapsedMs(): Long
+
+    /** Asks the main thread to answer [ping] through [CaptureCore.answered]. */
+    fun pingMainThread(ping: Int)
+
+    /** The main thread's stack, taken from the collector's thread. */
+    fun mainThreadStack(): Array<StackTraceElement>
+
     /** The installed app, read once per process. */
     fun describeApp(): AppDescription
 
@@ -32,8 +41,8 @@ internal data class AppDescription(
 
 /**
  * This process's collector (the native contract): registration, the channel's
- * `start` / `claim` / `settle` / `disable`, the exit reader and the JVM
- * handler's record. Framework-free; the plugin calls it on one serial
+ * `start` / `claim` / `settle` / `disable`, the exit reader, the hang watch and
+ * the JVM handler's record. Framework-free; the plugin calls it on one serial
  * thread, except [recordUncaught], which runs on the crashing thread.
  */
 internal class CaptureCore(
@@ -50,18 +59,41 @@ internal class CaptureCore(
     private val startedAtMs = platform.nowMs()
     private val app by lazy { platform.describeApp() }
     private val normalizer by lazy { RecordNormalizer(app.paths) }
+    private val run by lazy {
+        RunRecord(
+            runId = runId,
+            pid = platform.pid,
+            startedAtMs = startedAtMs,
+            appVersion = app.appVersion?.takeIf { it.isNotEmpty() },
+            appBuild = app.appBuild?.takeIf { it.isNotEmpty() },
+            debugBuild = app.debugBuild,
+        )
+    }
 
     /** Non-null while recording is enabled: what the JVM handler needs. */
     @Volatile
     private var recording: Recording? = null
 
     /** Built before the handler can run, so a crash never waits on `PackageManager`. */
-    private class Recording(val strict: Boolean, val normalizer: RecordNormalizer)
+    private class Recording(val strict: Boolean, val hangs: Boolean, val normalizer: RecordNormalizer)
+
+    private val hangWatch = HangWatch()
+    private var foreground = false
+
+    /** The record of the hang this run is in, or null. */
+    private var openHang: NativeCrashRecord? = null
+
+    /**
+     * Whether the hang watch runs: [tick] is due every
+     * [HangWatch.TICK_INTERVAL_MS] while it does.
+     */
+    val isWatching: Boolean get() = foreground && recording?.hangs == true
 
     /**
      * At the first plugin registration in this process. Sets the process
      * state summary; when capture is enabled, counts this run as unconfirmed,
-     * records it, installs the JVM handler and reads new exits — unless
+     * records it, installs the JVM handler, reads new exits and settles the
+     * hangs of earlier runs — unless
      * [MAX_UNCONFIRMED_RUNS] runs in a row never called `start`: then this
      * run stays dormant. Returns how many records it added.
      */
@@ -83,7 +115,7 @@ internal class CaptureCore(
             store.removeTemporaryFiles()
             store.trim()
             activate(counted)
-            readExitsGuarded(counted)
+            catchUp(counted)
         }
     }
 
@@ -93,9 +125,9 @@ internal class CaptureCore(
     /**
      * Enables capture with these options, resets the unconfirmed-run count,
      * initializes the exit watermark to now on the first enable, records this
-     * run — a dormant one too — installs the JVM handler and reads new exits.
-     * Switching strict on strips the message from every record already in
-     * the inbox.
+     * run — a dormant one too — installs the JVM handler, reads new exits and
+     * settles the hangs of earlier runs. Switching strict on strips the message from every record already in
+     * the inbox; without [hangs] the hang watch stops.
      */
     fun start(strict: Boolean, hangs: Boolean, diskWrites: Boolean): Started = store.locked {
         val previous = store.readState()
@@ -112,7 +144,8 @@ internal class CaptureCore(
         )
         store.writeState(state)
         activate(state)
-        val added = readExitsGuarded(state)
+        if (!hangs) stopWatch()
+        val added = catchUp(state)
         Started(mapOf("runId" to runId, "directory" to store.directory.absolutePath), added)
     }
 
@@ -126,6 +159,7 @@ internal class CaptureCore(
     /** Deletes `v1/`, writes the disabled state and stops recording. */
     fun disable() = store.locked {
         recording = null
+        stopWatch()
         store.purge()
     }
 
@@ -138,6 +172,77 @@ internal class CaptureCore(
         val options = recording ?: return
         val record = options.normalizer.jvmCrash(error, options.strict, runId, platform.pid, platform.nowMs())
         store.lockedOrNot(UNCAUGHT_LOCK_TIMEOUT_MS) { store.add(record) }
+    }
+
+    /**
+     * The app came to the foreground or left it, as told on the main thread
+     * at [atMs]. Returns how many records it added: leaving ends an open hang.
+     */
+    fun setForeground(foreground: Boolean, atMs: Long): Int {
+        this.foreground = foreground
+        return if (foreground) 0 else endHang(hangWatch.stop(atMs))
+    }
+
+    /** One tick of the hang watch; nothing unless it [isWatching]. */
+    fun tick() {
+        if (!isWatching) return
+        val wallMs = platform.nowMs()
+        val tick = hangWatch.tick(platform.elapsedMs(), wallMs)
+        tick.ping?.let(platform::pingMainThread)
+        val hang = tick.hang?.let(::recordOf)
+        store.locked {
+            if (tick.alive) quietly { store.writeAlive(runId, wallMs) }
+            if (hang != null) quietly { store.writeHang(runId, OpenHangFile(hang, tick.hang.reportable)) }
+        }
+    }
+
+    /** The main thread answered [ping] at [atMs]. Returns how many records that added. */
+    fun answered(ping: Int, atMs: Long): Int = endHang(hangWatch.answered(ping, atMs))
+
+    /** [hang] as its record, with the stack the main thread had when it was found. */
+    private fun recordOf(hang: HangWatch.OpenHang): NativeCrashRecord {
+        val known = openHang.takeUnless { hang.discovered }
+        val record = known?.copy(durationMs = hang.durationMs)
+            ?: normalizer.watchedHang(hang.startedAtMs, hang.durationMs, platform.mainThreadStack(), run)
+        openHang = record
+        return record
+    }
+
+    /**
+     * The app lived through its open hang: the hang is a record now, or
+     * nothing. The file holds the final record until the inbox has it, so an
+     * app killed in between reports it at its next start, as the same record.
+     */
+    private fun endHang(ended: HangWatch.EndedHang?): Int {
+        val hang = openHang ?: return 0
+        if (ended == null) return 0
+        openHang = null
+        return store.locked {
+            var added = 0
+            if (ended.reported) {
+                val record = hang.copy(durationMs = ended.durationMs)
+                quietly { store.writeHang(runId, OpenHangFile(record, reportable = true)) }
+                if (store.add(record)) added++
+            }
+            store.deleteHang(runId)
+            added
+        }
+    }
+
+    /** The watch stops and what it was measuring is dropped. */
+    private fun stopWatch() {
+        hangWatch.stop(platform.elapsedMs())
+        openHang = null
+        store.deleteHang(runId)
+    }
+
+    /** Runs [write]; a file that cannot be written costs only itself. */
+    private inline fun quietly(write: () -> Unit) {
+        try {
+            write()
+        } catch (_: IOException) {
+            // The next tick writes again.
+        }
     }
 
     /**
@@ -160,20 +265,9 @@ internal class CaptureCore(
      * replies once `state.json` is written.
      */
     private fun activate(state: CaptureState) {
-        recording = Recording(strict = state.strict, normalizer = normalizer)
+        recording = Recording(strict = state.strict, hangs = state.hangs, normalizer = normalizer)
         try {
-            if (!store.hasRun(runId)) {
-                store.writeRun(
-                    RunRecord(
-                        runId = runId,
-                        pid = platform.pid,
-                        startedAtMs = startedAtMs,
-                        appVersion = app.appVersion,
-                        appBuild = app.appBuild,
-                        debugBuild = app.debugBuild,
-                    ),
-                )
-            }
+            if (!store.hasRun(runId)) store.writeRun(run)
         } catch (_: IOException) {
             // The run's reports fall back to matching by version and time.
         }
@@ -185,15 +279,65 @@ internal class CaptureCore(
     }
 
     /**
-     * [readExits], where a failure costs only this read: the watermark has
-     * not moved, so the same exits are read again next time, and records
-     * already added are refused by id.
+     * Reads the new exits, settles the hangs of earlier runs and then drops
+     * the runs over the ledger's cap. Returns how many records it added.
+     *
+     * An exit read that fails costs only this read: the watermark has not
+     * moved, so the same exits are read again next time, and records already
+     * added are refused by id. The hangs wait for that too, since one of those
+     * exits may be how a run in a hang ended.
      */
-    private fun readExitsGuarded(state: CaptureState): Int = try {
-        readExits(state)
-    } catch (_: Exception) {
-        0
+    private fun catchUp(state: CaptureState): Int {
+        val exits = try {
+            readExits(state)
+        } catch (_: Exception) {
+            null
+        }
+        val hangs = settleHangs(exitsRead = exits != null, reported = state.hangs)
+        store.pruneRuns(runId)
+        return (exits ?: 0) + hangs
     }
+
+    /**
+     * Decides whose the open hang of each earlier run is: the fatal report of
+     * that run, or its own when the system has none and hangs are [reported].
+     * Returns how many records it added.
+     */
+    private fun settleHangs(exitsRead: Boolean, reported: Boolean): Int {
+        val hung = store.runs()
+            .filter { it.runId != runId }
+            .mapNotNull { run -> store.readHang(run.runId)?.let { run to it } }
+        var added = 0
+        for ((run, hang) in hung) {
+            val inbox = store.stored().sortedWith(InboxStore.oldestFirst)
+            // Recorded, or given to its crash, before the app was killed with
+            // the file still there.
+            val settled = inbox.any {
+                it.recordId == hang.record.recordId ||
+                    it.record.runId == run.runId &&
+                    it.record.mainThreadHang?.startedAtMs == hang.record.occurredAtMs
+            } || hang.record.recordId in store.readSeen().ids
+            if (!settled) {
+                val crash = inbox.firstOrNull {
+                    it.record.kind.isFatal && it.claimedUntilMs == null && it.record.mainThreadHang == null &&
+                        hungRunOf(it.record, hung.map { (run) -> run }) == run.runId
+                }
+                if (crash != null) {
+                    store.giveHang(crash, hang.record)
+                } else if (!exitsRead) {
+                    continue
+                } else if (hang.reportable && reported && store.add(hang.record)) {
+                    added++
+                }
+            }
+            store.deleteHang(run.runId)
+        }
+        return added
+    }
+
+    /** The one of the [hung] runs [crash] is the end of: the run it names, else its process. */
+    private fun hungRunOf(crash: NativeCrashRecord, hung: List<RunRecord>): String? = crash.runId
+        ?: hung.lastOrNull { it.pid == crash.pid && it.startedAtMs <= crash.occurredAtMs }?.runId
 
     /** Reads the exits newer than the watermark, adds their records, moves the watermark. */
     private fun readExits(state: CaptureState): Int {

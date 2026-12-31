@@ -3,7 +3,8 @@ import Foundation
 /// One inbox record of the native contract (record version 1): the allowlisted,
 /// bounded description of one operating-system report, identified by the
 /// SHA-256 of its canonical JSON when it is created. The id is fixed then: a
-/// record whose message is stripped later (strict switched on) keeps it.
+/// record whose message is stripped later (strict switched on), or that is
+/// matched to a watched hang, keeps it.
 ///
 /// A record can only be constructed valid: both initializers check every
 /// rule of the contract (which are the protocol's rules), so what the
@@ -21,6 +22,8 @@ public struct NativeCrashRecord: Equatable, Sendable {
 
     public enum Source: String, CaseIterable, Sendable {
         case metricKit, exitInfo, jvm
+        /// The collector's own watch of the main thread, for a `hang` only.
+        case hangWatch
     }
 
     public enum Arch: String, CaseIterable, Sendable {
@@ -47,6 +50,17 @@ public struct NativeCrashRecord: Equatable, Sendable {
         public init(state: State, namespace: String? = nil) {
             self.state = state
             self.namespace = namespace
+        }
+    }
+
+    /// The open hang a run ended in, as the crash of that run carries it.
+    public struct MainThreadHang: Hashable, Sendable {
+        public var startedAtMs: Int64
+        public var durationMs: Int64
+
+        public init(startedAtMs: Int64, durationMs: Int64) {
+            self.startedAtMs = startedAtMs
+            self.durationMs = durationMs
         }
     }
 
@@ -107,6 +121,7 @@ public struct NativeCrashRecord: Equatable, Sendable {
         public var appVersion: String?
         public var appBuild: String?
         public var foreground: Bool?
+        public var mainThreadHang: MainThreadHang?
 
         public init(kind: Kind, source: Source, occurredAtMs: Int64) {
             self.kind = kind
@@ -118,7 +133,7 @@ public struct NativeCrashRecord: Equatable, Sendable {
     public let fields: Fields
 
     /// SHA-256 (lowercase hex) of the canonical JSON of the fields the record
-    /// was created with, `termination` left out.
+    /// was created with, `termination` and `mainThreadHang` left out.
     public let recordId: String
 
     public var kind: Kind { fields.kind }
@@ -133,19 +148,21 @@ public struct NativeCrashRecord: Equatable, Sendable {
 
     /// The id of a record of [fields]. Versions up to 0.10.1 knew no
     /// `termination`, and a report iOS delivers again after an update of the
-    /// app must keep the id they gave it, so it does not count.
+    /// app must keep the id they gave it, so it does not count. Nor does
+    /// `mainThreadHang`, which a record gets after its creation.
     private static func digest(of fields: Fields) -> String {
         var identifying = fields
         identifying.termination = nil
+        identifying.mainThreadHang = nil
         return SHA256.hexDigest(encode(identifying, recordId: nil).canonicalJSON.utf8)
     }
 
     /// Decodes a stored record exactly as the contract describes it, or
     /// returns nil: an unknown key, a wrong type, a value outside its rule, or
     /// a `recordId` that is not 64 lowercase hex digits rejects it. Only a
-    /// `termination` that breaks its rule costs no more than itself. The id is
-    /// kept as stored, not recomputed: it was fixed when the record was
-    /// created, and stripping the message later does not change it.
+    /// `termination` or a `mainThreadHang` that breaks its rule costs no more
+    /// than itself. The id is kept as stored, not recomputed: it was fixed when
+    /// the record was created, and no later change of the record changes it.
     public init?(json: JSONValue) {
         guard let object = json.objectValue,
               object.keys.allSatisfy(NativeCrashRecord.keys.contains),
@@ -172,6 +189,16 @@ public struct NativeCrashRecord: Equatable, Sendable {
         return NativeCrashRecord(fields: stripped, recordId: recordId)
     }
 
+    /// This record as the report of [runId], under the same id: with the open
+    /// hang [mainThreadHang] that run ended in, when it is a fatal one's.
+    func matched(toRun runId: String, mainThreadHang: MainThreadHang? = nil) -> NativeCrashRecord {
+        var matched = fields
+        matched.runId = runId
+        matched.mainThreadHang = mainThreadHang
+        guard NativeCrashRecord.isValid(matched) else { return self }
+        return NativeCrashRecord(fields: matched, recordId: recordId)
+    }
+
     /// The record as the contract's JSON, `recordId` included.
     public var json: JSONValue { NativeCrashRecord.encode(fields, recordId: recordId) }
 
@@ -192,6 +219,7 @@ public struct NativeCrashRecord: Equatable, Sendable {
         "recordVersion", "recordId", "kind", "source", "occurredAtMs", "machException", "signal",
         "code", "terminationCode", "termination", "exceptionClass", "exceptionMessage", "durationMs",
         "bytesWritten", "images", "frames", "runId", "pid", "appVersion", "appBuild", "foreground",
+        "mainThreadHang",
     ]
 
     private static func encode(_ fields: Fields, recordId: String?) -> JSONValue {
@@ -238,6 +266,9 @@ public struct NativeCrashRecord: Equatable, Sendable {
         object["appVersion"] = fields.appVersion.map(JSONValue.string)
         object["appBuild"] = fields.appBuild.map(JSONValue.string)
         object["foreground"] = fields.foreground.map(JSONValue.bool)
+        object["mainThreadHang"] = fields.mainThreadHang.map { hang in
+            .object(["startedAtMs": .integer(hang.startedAtMs), "durationMs": .integer(hang.durationMs)])
+        }
         return .object(object)
     }
 
@@ -288,7 +319,19 @@ public struct NativeCrashRecord: Equatable, Sendable {
             fields.frames = decoded
         }
         fields.termination = decodeTermination(object["termination"], of: fields)
+        fields.mainThreadHang = decodeMainThreadHang(object["mainThreadHang"], of: fields)
         return fields
+    }
+
+    /// The `mainThreadHang` of a record that holds [fields] besides, or nil
+    /// when it breaks its rule.
+    private static func decodeMainThreadHang(_ value: JSONValue?, of fields: Fields) -> MainThreadHang? {
+        guard let object = value?.objectValue,
+              let startedAtMs = object["startedAtMs"]?.integerValue,
+              let durationMs = object["durationMs"]?.integerValue
+        else { return nil }
+        let hang = MainThreadHang(startedAtMs: startedAtMs, durationMs: durationMs)
+        return isValid(hang, of: fields) ? hang : nil
     }
 
     /// The `termination` of a record that holds [fields] besides, without a
@@ -374,6 +417,8 @@ public struct NativeCrashRecord: Equatable, Sendable {
 
     static func isValid(_ fields: Fields) -> Bool {
         guard fields.occurredAtMs >= 0, fields.occurredAtMs <= maxOccurredAtMs else { return false }
+        guard fields.source != .hangWatch || fields.kind == .hang else { return false }
+        if let value = fields.mainThreadHang, !isValid(value, of: fields) { return false }
         if let value = fields.machException, !Pattern.machException(value) { return false }
         if let value = fields.signal, !Pattern.signal(value) { return false }
         if let value = fields.code, !Pattern.hexCode(value) { return false }
@@ -414,6 +459,13 @@ public struct NativeCrashRecord: Equatable, Sendable {
         if let value = fields.appVersion, value.isEmpty { return false }
         if let value = fields.appBuild, value.isEmpty { return false }
         return true
+    }
+
+    /// Whether a record of [fields] may hold [hang]: a fatal one only.
+    private static func isValid(_ hang: MainThreadHang, of fields: Fields) -> Bool {
+        fields.kind.isFatal
+            && (0...maxOccurredAtMs).contains(hang.startedAtMs)
+            && (0...maxHangDurationMs).contains(hang.durationMs)
     }
 
     /// Whether a record of [fields] may hold [termination]: a fatal MetricKit

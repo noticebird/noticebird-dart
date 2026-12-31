@@ -708,7 +708,7 @@ This multiplies traffic. Never leave it on by default.
 ```dart
 await NoticebirdFlutter.start(
   // …
-  nativeCrashes: NativeCrashCapture(), // hangs, diskWrites, includeDebugBuilds: all false
+  nativeCrashes: NativeCrashCapture(), // hangs: true; diskWrites, includeDebugBuilds: false
 );
 ```
 
@@ -719,6 +719,14 @@ await NoticebirdFlutter.start(
   `Noticebird.reportNativeCrashes()` from its **UI start only**.
 - **Nothing runs while the app dies** except the Android JVM handler, which chains. The OS
   keeps the report; the next launch reads it.
+- **Hangs are on by default** (`hangs: false` turns them off on both platforms, never a
+  crash, a watchdog kill or an ANR). In the foreground the collector watches the main
+  thread, and so Dart, from a thread of its own; no answer for 2 s is a hang. Recovered:
+  one `hang` event with its duration, at most 3 a run. Ended in it: the crash event has
+  `native.mainThreadHang` (`startedAt`, `durationMs`), or, without a report of the system,
+  the hang becomes the event (iOS: a day after the next start). The system's own report
+  goes first, with the better stack: the watch has Java/Kotlin frames only on Android and
+  no stack on iOS.
 - **The event is the crashed run's**: its app, platform, session, route and trail from the
   run ledger, never the current run's. Unmatched build → dropped. Debug-build runs →
   dropped unless `includeDebugBuilds`. A report whose process id no known run has goes

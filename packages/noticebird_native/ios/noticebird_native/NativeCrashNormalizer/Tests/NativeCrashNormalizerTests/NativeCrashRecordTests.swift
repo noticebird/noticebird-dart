@@ -161,4 +161,33 @@ final class NativeCrashRecordTests: XCTestCase {
         XCTAssertEqual(images[0]["inApp"] as? Bool, true)
         XCTAssertNil(map["claimedUntilMs"])
     }
+
+    func testTheHangACrashEndedInIsKeptAndDoesNotChangeItsId() throws {
+        var fields = NativeCrashRecord.Fields(kind: .watchdogKill, source: .metricKit, occurredAtMs: 1)
+        let crash = try XCTUnwrap(NativeCrashRecord(fields: fields))
+        fields.mainThreadHang = .init(startedAtMs: 5, durationMs: 7000)
+        let hung = try XCTUnwrap(NativeCrashRecord(fields: fields))
+        XCTAssertEqual(hung.recordId, crash.recordId)
+        XCTAssertEqual(NativeCrashRecord(json: hung.json), hung)
+        XCTAssertEqual(hung.json.objectValue?["mainThreadHang"], .object(["startedAtMs": .integer(5), "durationMs": .integer(7000)]))
+
+        let broken: [JSONValue] = [
+            .string("7 s"), .object(["startedAtMs": .integer(5)]),
+            .object(["startedAtMs": .integer(5), "durationMs": .integer(600_001)]),
+            .object(["startedAtMs": .integer(-1), "durationMs": .integer(1)]),
+        ]
+        for value in broken {
+            var object = try XCTUnwrap(crash.json.objectValue)
+            object["mainThreadHang"] = value
+            XCTAssertEqual(NativeCrashRecord(json: .object(object)), crash, "only the hang is lost: \(value)")
+        }
+    }
+
+    func testTheHangWatchReportsAHangOnlyAndAHangEndsInNone() throws {
+        XCTAssertNil(NativeCrashRecord(fields: .init(kind: .crash, source: .hangWatch, occurredAtMs: 1)))
+        var fields = NativeCrashRecord.Fields(kind: .hang, source: .hangWatch, occurredAtMs: 1)
+        XCTAssertNotNil(NativeCrashRecord(fields: fields))
+        fields.mainThreadHang = .init(startedAtMs: 1, durationMs: 1)
+        XCTAssertNil(NativeCrashRecord(fields: fields))
+    }
 }

@@ -1,5 +1,6 @@
 import Flutter
 import Foundation
+import UIKit
 
 #if canImport(NativeCrashNormalizer)
 import NativeCrashNormalizer
@@ -23,6 +24,9 @@ public final class NoticebirdNativePlugin: NSObject, FlutterPlugin {
         DispatchQueue.main.async { ArrivalBroadcaster.shared.emit(count) }
     }
 
+    /// One per process like the collector it tells.
+    private static let foregroundObserver = ForegroundObserver(onChange: collector.setForeground)
+
     private let methodChannel: FlutterMethodChannel
     private let eventChannel: FlutterEventChannel
     private let arrivals = ArrivalsStreamHandler()
@@ -42,6 +46,7 @@ public final class NoticebirdNativePlugin: NSObject, FlutterPlugin {
         registrar.addMethodCallDelegate(plugin, channel: plugin.methodChannel)
         plugin.eventChannel.setStreamHandler(plugin.arrivals)
         collector.activate()
+        foregroundObserver.start()
     }
 
     public func detachFromEngine(for registrar: FlutterPluginRegistrar) {

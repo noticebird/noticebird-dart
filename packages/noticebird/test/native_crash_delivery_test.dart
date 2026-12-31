@@ -78,6 +78,7 @@ NativeCrashRecord _record({
   String? appVersion = '1.3.0',
   String? appBuild = '130',
   bool? foreground,
+  NativeMainThreadHang? mainThreadHang,
 }) => NativeCrashRecord(
   recordId: recordId,
   kind: kind,
@@ -99,6 +100,7 @@ NativeCrashRecord _record({
   appVersion: appVersion,
   appBuild: appBuild,
   foreground: foreground,
+  mainThreadHang: mainThreadHang,
 );
 
 /// [buildNativeCrashEvent]'s event for [record], after the test fails
@@ -569,6 +571,65 @@ void main() {
       expect(native['lastAliveAt'], '2026-09-25T08:00:00.000Z');
     });
 
+    test('lastAliveAt is the hang watch\'s sign of life when that is '
+        'later', () {
+      NativeRecordedRun aliveAt(DateTime? at) => NativeRecordedRun(
+        runId: 'run-crashed',
+        startedAt: _t0,
+        aliveAt: at,
+        engines: [
+          NativeEngineRecord(
+            sessionId: 'ui_session_0000000001',
+            app: _crashedApp,
+            platform: _crashedPlatform,
+            updatedAt: _t0.add(const Duration(minutes: 40)),
+          ),
+        ],
+      );
+      final later = _t0.add(const Duration(minutes: 45));
+      expect(aliveAt(later).lastAliveAt, later);
+      expect(
+        aliveAt(_t0.add(const Duration(minutes: 1))).lastAliveAt,
+        _t0.add(const Duration(minutes: 40)),
+      );
+      expect(
+        nativeOf(_record(runId: 'run-crashed'), [
+          aliveAt(later),
+        ])['lastAliveAt'],
+        '2026-09-25T08:45:00.000Z',
+      );
+    });
+
+    test('the hang a run ended in reaches the event of a fatal report', () {
+      final hang = NativeMainThreadHang(
+        startedAt: _t0.add(const Duration(minutes: 29)),
+        durationMs: 7000,
+      );
+      expect(nativeOf(_record(mainThreadHang: hang))['mainThreadHang'], {
+        'startedAt': '2026-09-25T08:29:00.000Z',
+        'durationMs': 7000,
+      });
+      for (final (kind, hang) in [
+        (NativeCrashKind.hang, hang),
+        (
+          NativeCrashKind.crash,
+          NativeMainThreadHang(startedAt: _t0, durationMs: 600001),
+        ),
+      ]) {
+        final native = nativeOf(
+          _record(
+            kind: kind,
+            machException: null,
+            signal: null,
+            code: null,
+            mainThreadHang: hang,
+          ),
+        );
+        expect(native, isNot(contains('mainThreadHang')));
+        expect(native['kind'], kind.name);
+      }
+    });
+
     test('a last sign of life no timestamp can name is left out alone', () {
       final native = nativeOf(
         _record(),
@@ -948,6 +1009,102 @@ void main() {
         privacyProfile: CrashPrivacyProfile.privacyDefault,
       );
       expect(event, isNull);
+    });
+  });
+
+  group('a hang of the run that delivers it', () {
+    // The current run, with a route and a step of its own, after an earlier
+    // one.
+    final runs = [
+      _ledger().first,
+      NativeRecordedRun(
+        runId: 'run-current',
+        startedAt: _t0.add(const Duration(hours: 2)),
+        pid: 512,
+        appVersion: '1.3.0',
+        appBuild: '130',
+        isCurrent: true,
+        engines: [
+          NativeEngineRecord(
+            sessionId: 'current_session_000001',
+            app: _crashedApp,
+            platform: _crashedPlatform,
+            delivers: true,
+            routeTemplate: '/now',
+            breadcrumbs: [_crumb('list.sort', minute: 130)],
+            updatedAt: _t0.add(const Duration(hours: 3)),
+          ),
+        ],
+      ),
+    ];
+    CrashEvent? build(NativeCrashRecord record) => _build(
+      record,
+      runs,
+      privacyProfile: CrashPrivacyProfile.privacyDefault,
+    );
+
+    test('is its own by its process id, with its route and trail', () {
+      for (final kind in [
+        NativeCrashKind.hang,
+        NativeCrashKind.diskWriteException,
+      ]) {
+        final event = build(
+          _record(
+            kind: kind,
+            pid: 512,
+            machException: null,
+            signal: null,
+            code: null,
+          ),
+        )!;
+        expect(event.sessionId, 'current_session_000001');
+        expect(event.routeTemplate, '/now');
+        expect(event.breadcrumbs.single.action, 'list.sort');
+        expect(event.occurredAt, _t0.add(const Duration(hours: 2)));
+        expect(event.nativeCrash!.lastAliveAt, isNull, reason: 'it lives on');
+      }
+    });
+
+    test('is its own by the run id the hang watch names', () {
+      final event = build(
+        _record(
+          kind: NativeCrashKind.hang,
+          source: NativeReportSource.hangWatch,
+          runId: 'run-current',
+          occurredAt: _t0.add(const Duration(minutes: 150)),
+          durationMs: 3200,
+          machException: null,
+          signal: null,
+          code: null,
+          images: const [],
+          frames: const [],
+        ),
+      )!;
+      expect(event.sessionId, 'current_session_000001');
+      expect(event.occurredAt, _t0.add(const Duration(minutes: 150)));
+      expect(event.nativeCrash!.toJson(), {
+        'kind': 'hang',
+        'source': 'hangWatch',
+        'durationMs': 3200,
+      });
+    });
+
+    test('is not guessed onto it without either', () {
+      final event = build(
+        _record(
+          kind: NativeCrashKind.hang,
+          occurredAt: _t0.add(const Duration(hours: 3)),
+          machException: null,
+          signal: null,
+          code: null,
+        ),
+      )!;
+      expect(event.sessionId, 'ui_session_0000000001');
+    });
+
+    test('and a crash with its process id is of an earlier run', () {
+      final event = build(_record(pid: 512));
+      expect(event?.sessionId, isNot('current_session_000001'));
     });
   });
 

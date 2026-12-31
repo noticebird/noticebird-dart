@@ -4,6 +4,8 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:noticebird/noticebird.dart';
+import 'package:noticebird/src/protocol/native_crash_event.dart';
+import 'package:noticebird_native/src/native_crash_record_codec.dart';
 import 'package:noticebird_native/src/run_ledger.dart';
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -38,12 +40,14 @@ TypedBreadcrumb _crumb(int index) => TypedBreadcrumb(
   details: {'feature': 'f' * 40, 'operation': 'o' * 40, 'component': 'c' * 40},
 );
 
+final _stuckRunId = 'c' * 32;
+
 /// A run whose event loop never turns again: each microtask records a step and
 /// schedules the next, so no timer fires.
 void _stuckInMicrotasks(({String directory, SendPort started}) run) {
   final entry = RunLedger(
     directory: Directory(run.directory),
-    runId: 'run-current',
+    runId: _stuckRunId,
     engineId: 'e1',
     run: _run(),
   )..recordStart();
@@ -182,7 +186,7 @@ void main() {
   );
 
   test('a run stuck in microtasks leaves its steps up to 500 ms before it was '
-      'killed', () async {
+      'killed, and the report of its hang carries them', () async {
     final started = ReceivePort();
     final stopped = ReceivePort();
     final isolate = await Isolate.spawn(_stuckInMicrotasks, (
@@ -195,13 +199,44 @@ void main() {
     isolate.kill(priority: Isolate.immediate);
     await stopped.first.timeout(const Duration(seconds: 10));
 
-    final steps = engineJson('run-current', 'e1')['breadcrumbs']! as List;
-    final last = DateTime.parse((steps.last as Map)['at'] as String);
-    expect(
-      killedAt.difference(last),
-      // The interval, and room for a machine that is busy.
-      lessThan(RunLedger.writeInterval + const Duration(milliseconds: 200)),
+    // What the next run reads: the ledger, and the report the native side
+    // matched to the hang.
+    writeRun(_stuckRunId, startedAtMs: killedAt.millisecondsSinceEpoch - 60000);
+    final runs = readRunLedger(
+      root,
+      currentRunId: 'run-current',
+      includeDebugBuilds: false,
     );
+    final startedAtMs = killedAt.millisecondsSinceEpoch - 1800;
+    CrashEvent eventOf(Map<String, Object?> report) => buildNativeCrashEvent(
+      decodeNativeCrashRecord({
+        'recordVersion': 1,
+        'recordId': 'ab' * 32,
+        'occurredAtMs': killedAt.millisecondsSinceEpoch,
+        'runId': _stuckRunId,
+        ...report,
+      })!,
+      runs,
+      privacyProfile: CrashPrivacyProfile.privacyDefault,
+    )!;
+    final killed = eventOf({
+      'kind': 'anr',
+      'source': 'exitInfo',
+      'mainThreadHang': {'startedAtMs': startedAtMs, 'durationMs': 1800},
+    });
+    expect(killed.nativeCrash!.mainThreadHang!.durationMs, 1800);
+    final watched = eventOf({
+      'kind': 'hang',
+      'source': 'hangWatch',
+      'durationMs': 1800,
+    });
+    for (final event in [killed, watched]) {
+      expect(
+        killedAt.difference(event.breadcrumbs.last.at),
+        // The interval, and room for a machine that is busy.
+        lessThan(RunLedger.writeInterval + const Duration(milliseconds: 200)),
+      );
+    }
   });
 
   test('a lifecycle change and delivery are written at once', () {
@@ -435,6 +470,39 @@ void main() {
     expect(run.engines.single.breadcrumbs.single.action, 'route.push');
     expect(run.engines.single.updatedAt, DateTime.utc(2026, 9, 25, 8, 40));
     expect(run.lastAliveAt, DateTime.utc(2026, 9, 25, 8, 40));
+  });
+
+  test('the hang watch\'s sign of life counts, and one that does not read '
+      'costs only itself', () {
+    writeRun('run-old', startedAtMs: 1000);
+    ledger(runId: 'run-old').recordStart();
+    final file = File('${root.path}/runs/run-old/alive.json');
+    NativeRecordedRun read() => readRunLedger(
+      root,
+      currentRunId: 'x',
+      includeDebugBuilds: false,
+    ).single;
+    final written = read().lastAliveAt;
+
+    final alive = DateTime.utc(2026, 9, 25, 9, 30);
+    file.writeAsStringSync(
+      '{"version":1,"aliveAtMs":${alive.millisecondsSinceEpoch}}',
+    );
+    expect(read().aliveAt, alive);
+    expect(read().lastAliveAt, alive);
+
+    for (final text in [
+      '{"version":1,"alive',
+      '[]',
+      '{"version":2,"aliveAtMs":1790325600000}',
+      '{"version":1}',
+      '{"version":1,"aliveAtMs":-1}',
+      '{"version":1,"aliveAtMs":9007199254740992}',
+    ]) {
+      file.writeAsStringSync(text);
+      expect(read().aliveAt, isNull, reason: text);
+      expect(read().lastAliveAt, written, reason: text);
+    }
   });
 
   test('an updatedAtMs that is no time costs only itself', () {

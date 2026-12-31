@@ -68,6 +68,7 @@ final class NativeCrashCollectorTests: XCTestCase {
             openStore: openStore ?? { try NativeCrashStore(rootDirectory: root) },
             inAppBinaryNames: { ["Runner", "Flutter"] },
             clock: { now },
+            mainThread: FakeMainThread().mainThread,
             onArrivals: { arrivals.append($0) }
         )
     }
@@ -123,7 +124,7 @@ final class NativeCrashCollectorTests: XCTestCase {
     private func prepareDormantRun() throws {
         let store = try NativeCrashStore(rootDirectory: root)
         try store.start(CaptureOptions(strict: false, hangs: false, diskWrites: false), run: run("b"), nowMs: t0)
-        XCTAssertEqual(store.ingest([report(at: t0 + 1)], inAppBinaryNames: [], nowMs: t0 + 1), 1)
+        XCTAssertEqual(store.ingest([report(at: t0 + 1)], current: runA.runId, inAppBinaryNames: [], nowMs: t0 + 1), 1)
         for letter in "cde" {
             try store.registerProcess(run(letter), nowMs: t0 + 2)
         }

@@ -16,6 +16,18 @@ schema 8, which only a platform that reads it accepts.
   report keeps the id 0.10.1 gave it.
 - A crash carries the last time its run is known to have lived, read from the
   run ledger.
+- Hangs are reported on both platforms, and by default: `hangs` is `true` where
+  it was `false`, and `hangs: false` turns them off. The collector watches the
+  main thread, which runs Dart too, while the app is in the foreground. A hang of
+  two seconds or more that the app recovers from is one event, at most three a
+  run; a crash, a watchdog kill or an ANR says which hang its run ended in
+  (`mainThreadHang`); and a run that ended in a hang without a report of the
+  system gives one of its own. The system's report of the same hang goes first.
+- iOS: a MetricKit hang shorter than two seconds is no longer reported.
+- While the watch runs, a run's last sign of life is at most five seconds old,
+  also when the app did nothing or was stuck.
+- A full inbox drops hangs and disk writes before crashes, and crashes are
+  delivered first.
 
 ## 0.10.1
 

@@ -117,15 +117,10 @@ internal class RecordNormalizer(private val appPaths: AppPaths) {
      * thread's frames as `{symbol: "<class>.<method>", line?}`.
      */
     fun jvmCrash(error: Throwable, strict: Boolean, runId: String, pid: Int, nowMs: Long): NativeCrashRecord {
-        val assembler = FrameAssembler(appPaths, arch = null)
         val trace = try {
             error.stackTrace
         } catch (_: Throwable) {
             emptyArray()
-        }
-        for (element in trace) {
-            if (assembler.isFull) break
-            assembler.addSymbolFrame("${element.className}.${element.methodName}", element.lineNumber)
         }
         val message = if (strict) {
             null
@@ -142,10 +137,38 @@ internal class RecordNormalizer(private val appPaths: AppPaths) {
             occurredAtMs = nowMs,
             exceptionClass = Sanitize.exceptionClass(error.javaClass.name),
             exceptionMessage = message,
-            frames = assembler.frames(),
+            frames = jvmFrames(trace),
             runId = runId.takeIf { RecordRules.RUN_ID.matches(it) },
             pid = pid.takeIf { it > 0 },
         )
+    }
+
+    /**
+     * The hang watch's record of a hang of [run], with the main thread's
+     * [trace] as the JVM handler's frames.
+     */
+    fun watchedHang(startedAtMs: Long, durationMs: Long, trace: Array<StackTraceElement>, run: RunRecord) =
+        NativeCrashRecord(
+            kind = RecordKind.HANG,
+            source = RecordSource.HANG_WATCH,
+            occurredAtMs = startedAtMs,
+            durationMs = durationMs,
+            frames = jvmFrames(trace),
+            runId = run.runId,
+            pid = run.pid.takeIf { it > 0 },
+            appVersion = run.appVersion,
+            appBuild = run.appBuild,
+            foreground = true,
+        )
+
+    /** The frames of [trace], as `{symbol: "<class>.<method>", line?}`. */
+    private fun jvmFrames(trace: Array<StackTraceElement>): List<RecordFrame> {
+        val assembler = FrameAssembler(appPaths, arch = null)
+        for (element in trace) {
+            if (assembler.isFull) break
+            assembler.addSymbolFrame("${element.className}.${element.methodName}", element.lineNumber)
+        }
+        return assembler.frames()
     }
 
     private fun exitRecord(

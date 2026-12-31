@@ -22,6 +22,32 @@ struct RunInfo: Equatable {
     let appBuild: String?
     let debugBuild: Bool
 
+    /// The run of a `run.json`, or nil when it is no version-1 run.
+    init?(json: JSONValue) {
+        guard let object = json.objectValue, object["version"] == .integer(1),
+              let runId = object["runId"]?.stringValue,
+              let pid = object["pid"]?.integerValue,
+              let startedAtMs = object["startedAtMs"]?.integerValue
+        else { return nil }
+        self.init(
+            runId: runId,
+            pid: pid,
+            startedAtMs: startedAtMs,
+            appVersion: object["appVersion"]?.stringValue,
+            appBuild: object["appBuild"]?.stringValue,
+            debugBuild: object["debugBuild"]?.boolValue ?? false
+        )
+    }
+
+    init(runId: String, pid: Int64, startedAtMs: Int64, appVersion: String?, appBuild: String?, debugBuild: Bool) {
+        self.runId = runId
+        self.pid = pid
+        self.startedAtMs = startedAtMs
+        self.appVersion = appVersion
+        self.appBuild = appBuild
+        self.debugBuild = debugBuild
+    }
+
     var json: JSONValue {
         var object: [String: JSONValue] = [
             "version": .integer(1),
@@ -33,6 +59,33 @@ struct RunInfo: Equatable {
         object["appVersion"] = appVersion.map(JSONValue.string)
         object["appBuild"] = appBuild.map(JSONValue.string)
         return .object(object)
+    }
+}
+
+/// `runs/<runId>/hang.json`: a main thread that does not answer, as the
+/// `hangWatch` record it becomes when nothing else reports it. Not
+/// `reportable` when it may only be the `mainThreadHang` of a crash.
+struct OpenHangFile: Equatable {
+    let record: NativeCrashRecord
+    let reportable: Bool
+
+    init(record: NativeCrashRecord, reportable: Bool) {
+        self.record = record
+        self.reportable = reportable
+    }
+
+    /// Nil when [json] is not a version-1 file of the hang watch.
+    init?(json: JSONValue) {
+        guard let object = json.objectValue, object["version"] == .integer(1),
+              let record = object["record"].flatMap(NativeCrashRecord.init(json:)),
+              record.fields.source == .hangWatch,
+              let reportable = object["reportable"]?.boolValue
+        else { return nil }
+        self.init(record: record, reportable: reportable)
+    }
+
+    var json: JSONValue {
+        .object(["version": .integer(1), "reportable": .bool(reportable), "record": record.json])
     }
 }
 
@@ -114,6 +167,13 @@ final class NativeCrashStore {
     /// which may be coarser than the crash itself, so the opt-in filter
     /// allows a day of slack rather than drop a crash of the first minutes.
     static let optInSlackMs: Int64 = 24 * 60 * 60 * 1000
+    /// How long MetricKit gets to report a watched hang before the watch's own
+    /// record is delivered, from the start of the run after the hang's: it
+    /// delivers shortly after a launch, or with its daily delivery.
+    static let systemReportGraceMs: Int64 = 24 * 60 * 60 * 1000
+    /// How far MetricKit's duration of a hang may be from the watch's.
+    static let hangToleranceMs: Int64 = 1000
+    static let maxWatchedHangs = 16
     /// Diagnostics normalized per delivery; the inbox keeps 20 anyway.
     static let maxReportsPerDelivery = 64
     /// No file of ours comes near this; anything larger is not ours.
@@ -128,6 +188,8 @@ final class NativeCrashStore {
     /// This run records nothing: set at registration after too many
     /// unconfirmed runs, cleared by `start`.
     private var dormant = false
+    /// Whether this run watches its main thread: it records, with `hangs`.
+    private(set) var watchesHangs = false
 
     private var stateURL: URL { directory.appendingPathComponent("state.json") }
     private var seenURL: URL { directory.appendingPathComponent("seen.json") }
@@ -177,13 +239,18 @@ final class NativeCrashStore {
         }
         state.unconfirmedRuns += 1
         try save(state)
+        watchesHangs = state.hangs
         try recordRun(run)
+        _ = settleHangs(state, current: run.runId, nowMs: nowMs)
+        pruneRuns(keeping: run.runId)
     }
 
     /// `start`: enable capture with [options], confirm the run, and record it
     /// if registration did not — a dormant run records again from here.
     /// Switching `strict` on strips the messages already in the inbox first.
-    func start(_ options: CaptureOptions, run: RunInfo, nowMs: Int64) throws {
+    /// Returns how many records of earlier runs' hangs became claimable.
+    @discardableResult
+    func start(_ options: CaptureOptions, run: RunInfo, nowMs: Int64) throws -> Int {
         var state = loadState()
         if options.strict, !(state.enabled && state.strict) {
             stripExceptionMessages()
@@ -196,11 +263,16 @@ final class NativeCrashStore {
         if state.exitWatermarkMs == nil { state.exitWatermarkMs = nowMs }
         try save(state)
         dormant = false
+        watchesHangs = state.hangs
         try recordRun(run)
+        let settled = settleHangs(state, current: run.runId, nowMs: nowMs)
+        pruneRuns(keeping: run.runId)
+        return settled
     }
 
     /// `disable`: delete everything and stay disabled.
     func disable() throws {
+        watchesHangs = false
         try purge()
     }
 
@@ -226,14 +298,48 @@ final class NativeCrashStore {
 
     // MARK: - Runs
 
-    /// Writes this run's `run.json` once, then keeps the five newest runs.
+    /// Writes this run's `run.json` once.
     private func recordRun(_ run: RunInfo) throws {
-        let runDirectory = runsDirectory.appendingPathComponent(run.runId, isDirectory: true)
-        let runFile = runDirectory.appendingPathComponent("run.json")
+        let runFile = runURL(run.runId, "run.json")
         guard !fileManager.fileExists(atPath: runFile.path) else { return }
-        try fileManager.createDirectory(at: runDirectory, withIntermediateDirectories: true)
+        try fileManager.createDirectory(at: runFile.deletingLastPathComponent(), withIntermediateDirectories: true)
         try write(run.json, to: runFile)
-        pruneRuns(keeping: run.runId)
+    }
+
+    private func runURL(_ runId: String, _ file: String) -> URL {
+        runsDirectory.appendingPathComponent(runId, isDirectory: true).appendingPathComponent(file)
+    }
+
+    /// The runs of the ledger, the oldest first.
+    private func loadRuns() -> [RunInfo] {
+        ((try? fileManager.contentsOfDirectory(atPath: runsDirectory.path)) ?? [])
+            .compactMap { readJSON(runURL($0, "run.json")).flatMap(RunInfo.init(json:)) }
+            .sorted { ($0.startedAtMs, $0.runId) < ($1.startedAtMs, $1.runId) }
+    }
+
+    /// Writes the run's sign of life; throws when the run has no directory.
+    func writeAlive(_ runId: String, aliveAtMs: Int64) throws {
+        try write(.object(["version": .integer(1), "aliveAtMs": .integer(aliveAtMs)]), to: runURL(runId, "alive.json"))
+    }
+
+    /// Writes the run's open hang; throws when the run has no directory.
+    func writeHang(_ runId: String, _ hang: OpenHangFile) throws {
+        try write(hang.json, to: runURL(runId, "hang.json"))
+    }
+
+    /// The run's open hang, or nil when there is none; one that does not read
+    /// is deleted.
+    func loadHang(_ runId: String) -> OpenHangFile? {
+        guard let json = readJSON(runURL(runId, "hang.json")) else { return nil }
+        guard let hang = OpenHangFile(json: json), hang.record.fields.runId == runId else {
+            deleteHang(runId)
+            return nil
+        }
+        return hang
+    }
+
+    func deleteHang(_ runId: String) {
+        removeItem(runURL(runId, "hang.json"))
     }
 
     /// Keeps the run directories with the newest `startedAtMs` (a directory
@@ -261,21 +367,30 @@ final class NativeCrashStore {
     // MARK: - Inbox
 
     private struct InboxEntry {
-        let record: NativeCrashRecord
-        let claimedUntilMs: Int64?
+        var record: NativeCrashRecord
+        var claimedUntilMs: Int64?
+        /// A watched hang that waits for MetricKit's report of it, and is not
+        /// claimable until then.
+        var awaitsSystemReport = false
     }
 
     /// Normalizes and records what a delivery holds, under the current
-    /// state; returns how many records it added to the inbox. A dormant run
-    /// drops it unread.
-    func ingest(_ reports: [NativeDiagnosticReport], inAppBinaryNames: Set<String>, nowMs: Int64) -> Int {
+    /// state; returns how many claimable records the inbox got. A dormant run
+    /// drops it unread. A hang shorter than the hang watch's threshold is no
+    /// hang here either.
+    func ingest(
+        _ reports: [NativeDiagnosticReport],
+        current runId: String,
+        inAppBinaryNames: Set<String>,
+        nowMs: Int64
+    ) -> Int {
         guard !dormant else { return 0 }
         let state = loadState()
         guard state.enabled else { return 0 }
         let wanted = reports.filter { state.records($0.kind) }
             .sorted { $0.occurredAtMs > $1.occurredAtMs }
             .prefix(Self.maxReportsPerDelivery)
-        let records = wanted.compactMap { report in
+        let normalized = wanted.compactMap { report in
             NativeCrashNormalizer.normalize(
                 report.json,
                 context: NormalizationContext(
@@ -288,30 +403,46 @@ final class NativeCrashStore {
                 )
             )
         }
-        return add(records, state: state, nowMs: nowMs)
+        let records = normalized.filter { record in
+            isRecorded(record, state: state, nowMs: nowMs)
+                && (record.kind != .hang || (record.fields.durationMs ?? HangWatch.thresholdMs) >= HangWatch.thresholdMs)
+        }
+        let added = add(matchWatchedHangs(records, current: runId), state: state, nowMs: nowMs)
+        return added + settleHangs(state, current: runId, nowMs: nowMs)
     }
 
-    private func add(_ records: [NativeCrashRecord], state: StoreState, nowMs: Int64) -> Int {
+    /// Adds the hang the app of this run lived through, which waits for
+    /// MetricKit's report of it.
+    func addWatchedHang(_ record: NativeCrashRecord, nowMs: Int64) {
+        _ = add([record], awaitsSystemReport: true, state: loadState(), nowMs: nowMs)
+    }
+
+    private func add(
+        _ records: [NativeCrashRecord],
+        awaitsSystemReport: Bool = false,
+        state: StoreState,
+        nowMs: Int64
+    ) -> Int {
         var entries = expire(loadInbox(), nowMs: nowMs)
-        var known = Set(entries.map(\.record.recordId)).union(loadSeen())
+        var known = Set(entries.map(\.record.recordId)).union(loadSeen().ids)
         var added = Set<String>()
         for record in records {
-            guard !known.contains(record.recordId),
-                  record.occurredAtMs >= Self.subtract(nowMs, Self.maxRecordAgeMs),
-                  record.occurredAtMs >= Self.subtract(state.exitWatermarkMs ?? .min, Self.optInSlackMs),
-                  !state.strict || record.fields.exceptionMessage == nil
-            else { continue }
+            guard !known.contains(record.recordId), isRecorded(record, state: state, nowMs: nowMs) else { continue }
+            let entry = InboxEntry(record: record, awaitsSystemReport: awaitsSystemReport)
             do {
-                try writeEntry(InboxEntry(record: record, claimedUntilMs: nil))
+                try writeEntry(entry)
             } catch {
                 continue
             }
-            entries.append(InboxEntry(record: record, claimedUntilMs: nil))
+            entries.append(entry)
             known.insert(record.recordId)
             added.insert(record.recordId)
         }
-        // Over the cap, the oldest go first — new ones included.
-        let ordered = entries.sorted(by: Self.oldestFirst)
+        // Over the cap, the hangs and disk writes go first, then the crashes,
+        // each the oldest first — new ones included.
+        let ordered = entries.sorted { a, b in
+            a.record.kind.isFatal == b.record.kind.isFatal ? Self.oldestFirst(a, b) : !a.record.kind.isFatal
+        }
         for entry in ordered.prefix(max(0, ordered.count - Self.maxInboxRecords)) {
             removeItem(inboxURL(entry.record.recordId))
             added.remove(entry.record.recordId)
@@ -319,12 +450,23 @@ final class NativeCrashStore {
         return added.count
     }
 
-    /// `claim`: the oldest unclaimed records, each leased for 10 minutes.
+    /// Whether [record] is recent enough, not from before the opt-in, and holds
+    /// no message under `strict`.
+    private func isRecorded(_ record: NativeCrashRecord, state: StoreState, nowMs: Int64) -> Bool {
+        record.occurredAtMs >= Self.subtract(nowMs, Self.maxRecordAgeMs)
+            && record.occurredAtMs >= Self.subtract(state.exitWatermarkMs ?? .min, Self.optInSlackMs)
+            && (!state.strict || record.fields.exceptionMessage == nil)
+    }
+
+    /// `claim`: the unclaimed records, the crashes before the hangs and disk
+    /// writes and each the oldest first, leased for 10 minutes.
     func claim(max: Int, nowMs: Int64) -> [NativeCrashRecord] {
         guard max > 0, loadState().enabled else { return [] }
         let claimable = expire(loadInbox(), nowMs: nowMs)
-            .filter { ($0.claimedUntilMs ?? .min) <= nowMs }
-            .sorted(by: Self.oldestFirst)
+            .filter { !$0.awaitsSystemReport && ($0.claimedUntilMs ?? .min) <= nowMs }
+            .sorted { a, b in
+                a.record.kind.isFatal == b.record.kind.isFatal ? Self.oldestFirst(a, b) : a.record.kind.isFatal
+            }
             .prefix(Swift.min(max, Self.maxInboxRecords))
         var claimed: [NativeCrashRecord] = []
         for entry in claimable {
@@ -346,13 +488,10 @@ final class NativeCrashStore {
         else { return }
         if delivered {
             removeItem(inboxURL(recordId))
-            var seen = loadSeen().filter { $0 != recordId }
-            seen.append(recordId)
-            // Only what iOS keeps: Android's `jvmCrashes` never applies here.
-            try write(.object([
-                "version": .integer(1),
-                "ids": .array(seen.suffix(Self.maxSeenIds).map(JSONValue.string)),
-            ]), to: seenURL)
+            var seen = loadSeen()
+            seen.add(recordId)
+            if let hang = WatchedHang(entry.record) { seen.watchedHangs.append(hang) }
+            try save(seen)
         } else {
             try writeEntry(InboxEntry(record: entry.record, claimedUntilMs: Self.add(nowMs, Self.retryLeaseMs)))
         }
@@ -386,13 +525,19 @@ final class NativeCrashStore {
             guard let value = claim.integerValue else { return nil }
             claimedUntilMs = value
         }
+        var awaitsSystemReport = false
+        if let awaits = object.removeValue(forKey: "awaitsSystemReport") {
+            guard let value = awaits.boolValue else { return nil }
+            awaitsSystemReport = value
+        }
         guard let record = NativeCrashRecord(json: .object(object)) else { return nil }
-        return InboxEntry(record: record, claimedUntilMs: claimedUntilMs)
+        return InboxEntry(record: record, claimedUntilMs: claimedUntilMs, awaitsSystemReport: awaitsSystemReport)
     }
 
     private func writeEntry(_ entry: InboxEntry) throws {
         guard var object = entry.record.json.objectValue else { return }
         object["claimedUntilMs"] = entry.claimedUntilMs.map(JSONValue.integer)
+        if entry.awaitsSystemReport { object["awaitsSystemReport"] = .bool(true) }
         try ensureDirectories()
         try write(.object(object), to: inboxURL(entry.record.recordId))
     }
@@ -429,19 +574,204 @@ final class NativeCrashStore {
         (a.record.occurredAtMs, a.record.recordId) < (b.record.occurredAtMs, b.record.recordId)
     }
 
+    // MARK: - Whose report a hang is
+
+    /// Decides whose the open hang of each earlier run is — the fatal report of
+    /// that run in the inbox, or its own once MetricKit's grace is over — and
+    /// lets go of the watched hangs whose grace is over. Returns how many
+    /// records became claimable.
+    private func settleHangs(_ state: StoreState, current currentRunId: String, nowMs: Int64) -> Int {
+        let runs = loadRuns()
+        let hung = runs.filter { $0.runId != currentRunId }.compactMap { run in loadHang(run.runId).map { (run, $0) } }
+        var claimable = 0
+        for (run, hang) in hung {
+            let entries = loadInbox()
+            // Recorded, or given to its crash, before the app was killed with
+            // the file still there.
+            let settled = loadSeen().ids.contains(hang.record.recordId) || entries.contains { entry in
+                entry.record.recordId == hang.record.recordId
+                    || (entry.record.fields.runId == run.runId
+                        && entry.record.fields.mainThreadHang?.startedAtMs == hang.record.occurredAtMs)
+            }
+            if !settled {
+                let crash = entries.sorted(by: Self.oldestFirst).first { entry in
+                    entry.record.kind.isFatal && entry.claimedUntilMs == nil && entry.record.fields.mainThreadHang == nil
+                        && hungRun(of: entry.record, among: hung.map(\.0), of: runs, current: currentRunId) == run.runId
+                }
+                if var crash {
+                    crash.record = crash.record.matched(
+                        toRun: run.runId,
+                        mainThreadHang: .init(
+                            startedAtMs: hang.record.occurredAtMs,
+                            durationMs: hang.record.fields.durationMs ?? 0
+                        )
+                    )
+                    guard (try? writeEntry(crash)) != nil else { continue }
+                } else {
+                    guard isGraceOver(run.runId, runs: runs, nowMs: nowMs) else { continue }
+                    if hang.reportable, state.hangs { claimable += add([hang.record], state: state, nowMs: nowMs) }
+                }
+            }
+            deleteHang(run.runId)
+        }
+        for var entry in loadInbox() where entry.awaitsSystemReport {
+            guard isGraceOver(entry.record.fields.runId, runs: runs, nowMs: nowMs) else { continue }
+            entry.awaitsSystemReport = false
+            if (try? writeEntry(entry)) != nil { claimable += 1 }
+        }
+        return claimable
+    }
+
+    /// The one of the [hung] runs that [crash] is the end of: the run with its
+    /// process and, when iOS names no process, the only earlier run it can be
+    /// of.
+    private func hungRun(
+        of crash: NativeCrashRecord,
+        among hung: [RunInfo],
+        of runs: [RunInfo],
+        current currentRunId: String
+    ) -> String? {
+        if let runId = crash.fields.runId { return runId }
+        if let pid = crash.fields.pid {
+            return hung.last { $0.pid == pid && Self.isSameBuild(crash, $0) }?.runId
+        }
+        let candidates = runs.indices.filter { index in
+            let next = index + 1 < runs.count ? runs[index + 1].startedAtMs : .max
+            return runs[index].runId != currentRunId && Self.isSameBuild(crash, runs[index]) && next > crash.occurredAtMs
+        }
+        return candidates.count == 1 ? runs[candidates[0]].runId : nil
+    }
+
+    private static func isSameBuild(_ record: NativeCrashRecord, _ run: RunInfo) -> Bool {
+        (record.fields.appVersion == nil || run.appVersion == nil || record.fields.appVersion == run.appVersion)
+            && (record.fields.appBuild == nil || run.appBuild == nil || record.fields.appBuild == run.appBuild)
+    }
+
+    /// Whether MetricKit had its time to report the hang of [runId]. Earlier
+    /// when the next run would push it out of the ledger with its route and
+    /// trail, and always for a run that is no longer in it.
+    private func isGraceOver(_ runId: String?, runs: [RunInfo], nowMs: Int64) -> Bool {
+        guard let index = runs.firstIndex(where: { $0.runId == runId }) else { return true }
+        if runs.count - index >= Self.maxRuns { return true }
+        guard index + 1 < runs.count else { return false }
+        return Self.subtract(nowMs, runs[index + 1].startedAtMs) >= Self.systemReportGraceMs
+    }
+
+    /// [records] with each MetricKit hang matched to the watched hang it is
+    /// the report of. It takes the place of one nobody claimed yet; the hang a
+    /// run ended in is no report of its own any more; and of one already
+    /// handed out it is the late report, which is left out.
+    private func matchWatchedHangs(_ records: [NativeCrashRecord], current currentRunId: String) -> [NativeCrashRecord] {
+        var known = Set(loadInbox().map(\.record.recordId)).union(loadSeen().ids)
+        return records.compactMap { record in
+            guard record.kind == .hang, known.insert(record.recordId).inserted else { return record }
+            var seen = loadSeen()
+            let recorded = loadInbox().filter { WatchedHang($0.record) != nil }
+            let open = loadRuns().filter { $0.runId != currentRunId }.compactMap { loadHang($0.runId) }
+            let hangs = recorded.map { WatchedHang($0.record) } + open.map { WatchedHang($0.record) }
+                + seen.watchedHangs.map(Optional.some)
+            guard let match = Self.nearest(to: record, among: hangs) else { return record }
+
+            if match < recorded.count, recorded[match].claimedUntilMs == nil {
+                let watched = recorded[match].record
+                removeItem(inboxURL(watched.recordId))
+                return watched.fields.runId.map { record.matched(toRun: $0) } ?? record
+            }
+            if match >= recorded.count, match < recorded.count + open.count {
+                let watched = open[match - recorded.count].record
+                guard let runId = watched.fields.runId else { return record }
+                try? writeHang(runId, OpenHangFile(record: watched, reportable: false))
+                return record.matched(toRun: runId)
+            }
+            if match >= recorded.count + open.count {
+                seen.watchedHangs.remove(at: match - recorded.count - open.count)
+            }
+            seen.add(record.recordId)
+            try? save(seen)
+            return nil
+        }
+    }
+
+    /// The index of the one of [hangs] that [record] reports: of the same
+    /// process, with the nearest duration within the tolerance. Without a
+    /// process it must be the only one that near.
+    private static func nearest(to record: NativeCrashRecord, among hangs: [WatchedHang?]) -> Int? {
+        guard let durationMs = record.fields.durationMs else { return nil }
+        let near = hangs.indices.compactMap { index -> (index: Int, distanceMs: Int64)? in
+            guard let hang = hangs[index], record.fields.pid == nil || record.fields.pid == hang.pid else { return nil }
+            let distanceMs = abs(hang.durationMs - durationMs)
+            return distanceMs <= hangToleranceMs ? (index, distanceMs) : nil
+        }
+        if record.fields.pid == nil, near.count > 1 { return nil }
+        return near.min { $0.distanceMs < $1.distanceMs }?.index
+    }
+
     // MARK: - Seen
 
-    /// The settled ids of `seen.json`. Other keys are ignored, Android's
-    /// optional `jvmCrashes` among them: it does not make the file unreadable.
-    private func loadSeen() -> [String] {
-        guard let json = readJSON(seenURL) else { return [] }
+    /// A hang of the hang watch, as MetricKit's report of it is recognized.
+    private struct WatchedHang {
+        let pid: Int64
+        let durationMs: Int64
+
+        /// Nil for any record but the hang watch's.
+        init?(_ record: NativeCrashRecord) {
+            guard record.fields.source == .hangWatch, let pid = record.fields.pid,
+                  let durationMs = record.fields.durationMs
+            else { return nil }
+            self.pid = pid
+            self.durationMs = durationMs
+        }
+
+        init?(json: JSONValue) {
+            guard let object = json.objectValue, let pid = object["pid"]?.integerValue,
+                  let durationMs = object["durationMs"]?.integerValue,
+                  (0...NativeCrashRecord.maxHangDurationMs).contains(durationMs)
+            else { return nil }
+            self.pid = pid
+            self.durationMs = durationMs
+        }
+
+        var json: JSONValue { .object(["pid": .integer(pid), "durationMs": .integer(durationMs)]) }
+    }
+
+    /// `seen.json`: the settled ids and the settled hangs of the hang watch,
+    /// newest last. Only what iOS keeps: Android's `jvmCrashes` never applies
+    /// here.
+    private struct Seen {
+        var ids: [String] = []
+        var watchedHangs: [WatchedHang] = []
+
+        mutating func add(_ recordId: String) {
+            ids.removeAll { $0 == recordId }
+            ids.append(recordId)
+        }
+    }
+
+    private func save(_ seen: Seen) throws {
+        var object: [String: JSONValue] = [
+            "version": .integer(1),
+            "ids": .array(seen.ids.suffix(Self.maxSeenIds).map(JSONValue.string)),
+        ]
+        if !seen.watchedHangs.isEmpty {
+            object["watchedHangs"] = .array(seen.watchedHangs.suffix(Self.maxWatchedHangs).map(\.json))
+        }
+        try write(.object(object), to: seenURL)
+    }
+
+    /// Reads `seen.json`. Other keys are ignored, Android's optional
+    /// `jvmCrashes` among them: it does not make the file unreadable.
+    private func loadSeen() -> Seen {
+        guard let json = readJSON(seenURL) else { return Seen() }
         guard let object = json.objectValue, object["version"] == .integer(1),
               let ids = object["ids"]?.arrayValue
         else {
             removeItem(seenURL)
-            return []
+            return Seen()
         }
-        return Array(ids.compactMap(\.stringValue).filter(NativeCrashRecord.isRecordId).suffix(Self.maxSeenIds))
+        return Seen(
+            ids: Array(ids.compactMap(\.stringValue).filter(NativeCrashRecord.isRecordId).suffix(Self.maxSeenIds)),
+            watchedHangs: (object["watchedHangs"]?.arrayValue ?? []).compactMap(WatchedHang.init(json:))
+        )
     }
 
     // MARK: - Files

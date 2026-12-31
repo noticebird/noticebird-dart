@@ -197,10 +197,11 @@ start keeps none there; on the web their calls throw, so the start keeps none th
 | Frames of the crashed (or hang-attributed, or ANR main) thread only: image index + offset, or a JVM/system symbol | Other threads, thread names, queue names |
 | Per referenced image: file name (basename), debug id, architecture, in-app flag | Full paths, images no frame references |
 | Exception class and its sanitized message; an Android abort message (not in `regulatedStrict`) | Tombstone log buffers, process arguments |
-| Hang duration, disk-write bytes, when the run last showed a sign of life | Region format, device model beyond `deviceClass`, pid (used on device only), bundle path, TestFlight cohort |
+| Hang duration, when the hang a run ended in began, disk-write bytes, when the run last showed a sign of life | Region format, device model beyond `deviceClass`, pid (used on device only), bundle path, TestFlight cohort |
 | The crashed run's app/platform metadata, session id, route template, trail (trail not in `regulatedStrict`) | Identity of any kind; `user`, `extra` |
 
-On device: an inbox (≤ 20 reports, ≤ 30 days, deleted on delivery) and a run ledger
+On device: an inbox (≤ 20 reports, hangs and disk writes the first to go, ≤ 30 days,
+deleted on delivery) and a run ledger
 (≤ 5 runs, ≤ 16 KB per engine file), app-private and excluded from backups; purged after
 three launches without native capture configured. At most 10 reports are delivered per
 launch.

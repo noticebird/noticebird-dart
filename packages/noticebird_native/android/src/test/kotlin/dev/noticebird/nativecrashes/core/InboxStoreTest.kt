@@ -53,6 +53,37 @@ class InboxStoreTest {
         assertEquals(20, store.stored().size)
     }
 
+    private fun hang(occurredAtMs: Long, runId: String = runIdOf(1)) = NativeCrashRecord(
+        kind = RecordKind.HANG,
+        source = RecordSource.HANG_WATCH,
+        occurredAtMs = occurredAtMs,
+        durationMs = 3_000,
+        runId = runId,
+    )
+
+    @Test
+    fun `over the cap, hangs go before any crash, the oldest first`() {
+        val crashes = (1..18).map { record(now - 1_000_000L + it) }
+        val hangs = (1..5).map { hang(now - 100L + it) }
+        (crashes + hangs).forEach { store.add(it) }
+        assertEquals((crashes + hangs.takeLast(2)).map { it.recordId }.toSet(), inboxIds())
+
+        // A crash older than every hang still takes a hang's place.
+        val late = (1..3).map { record(now - 2_000_000L - it) }
+        assertEquals(listOf(true, true, false), late.map { store.add(it) })
+        assertEquals((crashes + late.take(2)).map { it.recordId }.toSet(), inboxIds())
+        assertFalse(store.add(hang(now)))
+    }
+
+    @Test
+    fun `crashes are handed out before hangs, each the oldest first`() {
+        val records = listOf(hang(now - 4), record(now - 1), hang(now - 5), record(now - 2))
+        records.forEach { store.add(it) }
+
+        assertEquals(listOf(records[3], records[1], records[2]), claim(3))
+        assertEquals(listOf(records[0]), claim(3))
+    }
+
     @Test
     fun `expires records older than 30 days`() {
         val old = record(now - InboxStore.MAX_AGE_MS - 1)
@@ -304,6 +335,7 @@ class InboxStoreTest {
     fun `keeps the 5 newest runs, the current one always, unreadable ones first to go`() {
         val runs = File(directory, "runs")
         for (index in 1..6) {
+            store.pruneRuns(runIdOf(index))
             store.writeRun(RunRecord(runIdOf(index), index, now + index, "1.0", "1", false))
             File(runs, "${runIdOf(index)}/engine-0123456789abcdef.json").writeText("{}")
         }
@@ -312,6 +344,7 @@ class InboxStoreTest {
 
         // The current run started before every other one (a clock change).
         store.writeRun(RunRecord(runIdOf(99), 99, now - 1_000, null, null, true))
+        store.pruneRuns(runIdOf(99))
 
         assertEquals(
             listOf(runIdOf(3), runIdOf(4), runIdOf(5), runIdOf(6), runIdOf(99)).sorted(),

@@ -12,6 +12,9 @@ internal enum class RecordKind(val wire: String) {
     DISK_WRITE_EXCEPTION("diskWriteException"),
     ;
 
+    /** Whether the process died of it; it lived on after the others. */
+    val isFatal: Boolean get() = this != HANG && this != DISK_WRITE_EXCEPTION
+
     companion object {
         fun fromWire(value: Any?): RecordKind? = entries.firstOrNull { it.wire == value }
     }
@@ -22,6 +25,9 @@ internal enum class RecordSource(val wire: String) {
     METRIC_KIT("metricKit"),
     EXIT_INFO("exitInfo"),
     JVM("jvm"),
+
+    /** The collector's own watch of the main thread, for a [RecordKind.HANG] only. */
+    HANG_WATCH("hangWatch"),
     ;
 
     companion object {
@@ -98,6 +104,16 @@ internal data class RecordFrame private constructor(
     }
 }
 
+/** The open hang a run ended in, as the crash of that run carries it. */
+internal data class MainThreadHang(val startedAtMs: Long, val durationMs: Long) {
+    init {
+        require(startedAtMs >= 0) { "startedAtMs" }
+        require(durationMs in 0..RecordRules.MAX_HANG_MS) { "durationMs" }
+    }
+
+    fun toJson(): Map<String, Any> = mapOf("startedAtMs" to startedAtMs, "durationMs" to durationMs)
+}
+
 /**
  * One inbox record (the native contract, "The record"). Construction enforces
  * every value rule of the contract — the Dart codec rejects a record that
@@ -122,8 +138,11 @@ internal data class NativeCrashRecord(
     val appVersion: String? = null,
     val appBuild: String? = null,
     val foreground: Boolean? = null,
+    val mainThreadHang: MainThreadHang? = null,
 ) {
     init {
+        require(source != RecordSource.HANG_WATCH || kind == RecordKind.HANG) { "source" }
+        require(mainThreadHang == null || kind.isFatal) { "mainThreadHang" }
         require(machException == null || RecordRules.MACH_EXCEPTION.matches(machException)) { "machException" }
         require(signal == null || RecordRules.SIGNAL.matches(signal)) { "signal" }
         require(code == null || RecordRules.HEX_CODE.matches(code)) { "code" }
@@ -152,10 +171,11 @@ internal data class NativeCrashRecord(
 
     /**
      * The id this record is created with: SHA-256 (lowercase hex) of its
-     * canonical JSON without `recordId`. The inbox keeps it for the record's
-     * life ([StoredRecord.recordId]), also after its message is stripped.
+     * canonical JSON without `recordId` and `mainThreadHang`. The inbox keeps
+     * it for the record's life ([StoredRecord.recordId]), also after its
+     * message is stripped or it is matched to the hang of its run.
      */
-    val recordId: String by lazy { sha256Hex(Json.write(contentJson())) }
+    val recordId: String by lazy { sha256Hex(Json.write(contentJson() - "mainThreadHang")) }
 
     /**
      * The record's keys except `recordId`, unknown ones omitted. Every
@@ -181,6 +201,7 @@ internal data class NativeCrashRecord(
         appVersion?.let { put("appVersion", it) }
         appBuild?.let { put("appBuild", it) }
         foreground?.let { put("foreground", it) }
+        mainThreadHang?.let { put("mainThreadHang", it.toJson()) }
     }
 
     companion object {
@@ -190,20 +211,22 @@ internal data class NativeCrashRecord(
         val CONTENT_KEYS = setOf(
             "recordVersion", "kind", "source", "occurredAtMs", "machException", "signal", "code",
             "terminationCode", "exceptionClass", "exceptionMessage", "durationMs", "bytesWritten", "images",
-            "frames", "runId", "pid", "appVersion", "appBuild", "foreground",
+            "frames", "runId", "pid", "appVersion", "appBuild", "foreground", "mainThreadHang",
         )
 
         /**
          * Reads a record from the form [contentJson] writes, rejecting — by
          * throwing — any key outside [CONTENT_KEYS], a wrong type or a broken
-         * rule.
+         * rule. Only a `mainThreadHang` that breaks its rule costs no more than
+         * itself.
          */
         fun fromContentJson(json: Map<String, Any>): NativeCrashRecord {
             val unknown = json.keys - CONTENT_KEYS
             require(unknown.isEmpty()) { "unknown keys $unknown" }
             require(json.long("recordVersion") == RECORD_VERSION.toLong()) { "recordVersion" }
+            val kind = requireNotNull(RecordKind.fromWire(json["kind"])) { "kind" }
             return NativeCrashRecord(
-                kind = requireNotNull(RecordKind.fromWire(json["kind"])) { "kind" },
+                kind = kind,
                 source = requireNotNull(RecordSource.fromWire(json["source"])) { "source" },
                 occurredAtMs = requireNotNull(json.long("occurredAtMs")) { "occurredAtMs" },
                 machException = json.string("machException"),
@@ -224,7 +247,18 @@ internal data class NativeCrashRecord(
                 appVersion = json.string("appVersion"),
                 appBuild = json.string("appBuild"),
                 foreground = json.boolean("foreground"),
+                mainThreadHang = json["mainThreadHang"]?.takeIf { kind.isFatal }?.let(::readMainThreadHang),
             )
+        }
+
+        private fun readMainThreadHang(value: Any): MainThreadHang? = try {
+            val json = value.asObject()
+            MainThreadHang(
+                startedAtMs = requireNotNull(json.long("startedAtMs")) { "startedAtMs" },
+                durationMs = requireNotNull(json.long("durationMs")) { "durationMs" },
+            )
+        } catch (_: IllegalArgumentException) {
+            null
         }
 
         private fun readImage(value: Any): RecordImage {

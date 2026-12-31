@@ -183,7 +183,27 @@ internal class FakePlatform(var now: Long, override val pid: Int = 5000) : Captu
     var installs = 0
     var record: ((Thread, Throwable) -> Unit)? = null
 
+    /** The monotonic clock, on its own: [now] may jump. */
+    var elapsed = 50_000L
+    val pings = mutableListOf<Int>()
+    var stack = arrayOf(
+        StackTraceElement("android.os.BinderProxy", "transactNative", "BinderProxy.java", -2),
+        StackTraceElement("com.example.Repository", "load", "Repository.kt", 42),
+    )
+    var stacksTaken = 0
+
     override fun nowMs() = now
+
+    override fun elapsedMs() = elapsed
+
+    override fun pingMainThread(ping: Int) {
+        pings += ping
+    }
+
+    override fun mainThreadStack(): Array<StackTraceElement> {
+        stacksTaken++
+        return stack
+    }
 
     override fun describeApp() = AppDescription(
         appVersion = "1.4.0",

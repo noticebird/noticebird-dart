@@ -109,7 +109,7 @@ final class NativeCrashStoreTests: XCTestCase {
         XCTAssertEqual(store.loadState(), .disabled)
         try register(store, runA)
         XCTAssertFalse(runFileExists(runA), "an app that never opted in gets no run record")
-        XCTAssertEqual(store.ingest([bare(t0)], inAppBinaryNames: names, nowMs: t0), 0)
+        XCTAssertEqual(store.ingest([bare(t0)], current: runA.runId, inAppBinaryNames: names, nowMs: t0), 0)
         XCTAssertTrue(inboxFiles().isEmpty)
         XCTAssertTrue(runDirectories().isEmpty)
         XCTAssertTrue(store.claim(max: 10, nowMs: t0).isEmpty)
@@ -149,7 +149,7 @@ final class NativeCrashStoreTests: XCTestCase {
     func testADormantRunWithAnEmptyInboxPurges() throws {
         let store = try makeStore()
         try start(store)
-        XCTAssertEqual(store.ingest([bare(t0 + 1)], inAppBinaryNames: names, nowMs: t0 + 1), 1)
+        XCTAssertEqual(store.ingest([bare(t0 + 1)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 1), 1)
         try store.settle(recordId: try onlyRecordId(), delivered: true, nowMs: t0 + 2)
         try registerThreeUnconfirmedRuns(store)
         let runE = run("e", t0 + 9000)
@@ -163,13 +163,13 @@ final class NativeCrashStoreTests: XCTestCase {
         try start(store, run: runE, at: t0 + 10_000)
         XCTAssertEqual(store.loadState().exitWatermarkMs, t0 + 10_000)
         XCTAssertTrue(runFileExists(runE))
-        XCTAssertEqual(store.ingest([bare(t0 + 10_001)], inAppBinaryNames: names, nowMs: t0 + 10_002), 1)
+        XCTAssertEqual(store.ingest([bare(t0 + 10_001)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 10_002), 1)
     }
 
     func testADormantRunKeepsANonEmptyInboxAndRecordsNothingUntilStart() throws {
         let store = try makeStore()
         try start(store)
-        XCTAssertEqual(store.ingest([bare(t0 + 1), bare(t0 + 2)], inAppBinaryNames: names, nowMs: t0 + 3), 2)
+        XCTAssertEqual(store.ingest([bare(t0 + 1), bare(t0 + 2)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 3), 2)
         let delivered = try XCTUnwrap(store.claim(max: 1, nowMs: t0 + 3).first)
         try store.settle(recordId: delivered.recordId, delivered: true, nowMs: t0 + 4)
         try registerThreeUnconfirmedRuns(store)
@@ -190,7 +190,7 @@ final class NativeCrashStoreTests: XCTestCase {
         XCTAssertEqual(runDirectories(), runs, "the ledger is kept")
         XCTAssertTrue(fileManager.fileExists(atPath: engineFile.path))
         XCTAssertFalse(runFileExists(runE), "a dormant run writes no run record")
-        XCTAssertEqual(store.ingest([bare(t0 + 9001)], inAppBinaryNames: names, nowMs: t0 + 9002), 0, "nor a diagnostic")
+        XCTAssertEqual(store.ingest([bare(t0 + 9001)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 9002), 0, "nor a diagnostic")
         XCTAssertEqual(inboxFiles(), inbox)
 
         // A fixed build starts again: this run records from here on.
@@ -198,14 +198,14 @@ final class NativeCrashStoreTests: XCTestCase {
         XCTAssertEqual(store.loadState().unconfirmedRuns, 0)
         XCTAssertEqual(store.loadState().exitWatermarkMs, t0, "the opt-in time stays")
         XCTAssertTrue(runFileExists(runE))
-        XCTAssertEqual(store.ingest([bare(t0 + 9001)], inAppBinaryNames: names, nowMs: t0 + 9004), 1)
+        XCTAssertEqual(store.ingest([bare(t0 + 9001)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 9004), 1)
         XCTAssertEqual(store.claim(max: 10, nowMs: t0 + 9005).map(\.occurredAtMs), [t0 + 2, t0 + 9001], "the kept report too")
     }
 
     func testADormantInboxStillExpiresAndTheRegistrationThatFindsItEmptyPurges() throws {
         let store = try makeStore()
         try start(store)
-        XCTAssertEqual(store.ingest([bare(t0 + 1)], inAppBinaryNames: names, nowMs: t0 + 1), 1)
+        XCTAssertEqual(store.ingest([bare(t0 + 1)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 1), 1)
         try registerThreeUnconfirmedRuns(store)
         try register(store, run("e", t0 + 10 * day))
         try register(store, run("f", t0 + 1 + 30 * day))
@@ -245,15 +245,15 @@ final class NativeCrashStoreTests: XCTestCase {
     func testDisableDeletesEverythingAndStaysDisabled() throws {
         let store = try makeStore()
         try start(store)
-        _ = store.ingest([bare(t0 + 1)], inAppBinaryNames: names, nowMs: t0 + 1)
+        _ = store.ingest([bare(t0 + 1)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 1)
         try store.settle(recordId: try onlyRecordId(), delivered: true, nowMs: t0 + 2)
-        _ = store.ingest([bare(t0 + 3)], inAppBinaryNames: names, nowMs: t0 + 3)
+        _ = store.ingest([bare(t0 + 3)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 3)
         try store.disable()
         XCTAssertEqual(json("state.json"), disabledState)
         XCTAssertNil(json("seen.json"))
         XCTAssertTrue(inboxFiles().isEmpty)
         XCTAssertTrue(runDirectories().isEmpty)
-        XCTAssertEqual(store.ingest([bare(t0 + 4)], inAppBinaryNames: names, nowMs: t0 + 4), 0)
+        XCTAssertEqual(store.ingest([bare(t0 + 4)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 4), 0)
         XCTAssertTrue(store.claim(max: 10, nowMs: t0 + 4).isEmpty)
     }
 
@@ -285,25 +285,25 @@ final class NativeCrashStoreTests: XCTestCase {
         let now = t0 + 1000
         let slack = NativeCrashStore.optInSlackMs
         XCTAssertEqual(slack, day)
-        XCTAssertEqual(store.ingest([bare(t0 - slack - 1)], inAppBinaryNames: names, nowMs: now), 0, "before the slack")
-        XCTAssertEqual(store.ingest([bare(t0 - slack)], inAppBinaryNames: names, nowMs: now), 1, "at the slack")
-        XCTAssertEqual(store.ingest([bare(t0 - 1)], inAppBinaryNames: names, nowMs: now), 1, "within the slack")
-        XCTAssertEqual(store.ingest([bare(t0 - 30 * day)], inAppBinaryNames: names, nowMs: now), 0)
+        XCTAssertEqual(store.ingest([bare(t0 - slack - 1)], current: runA.runId, inAppBinaryNames: names, nowMs: now), 0, "before the slack")
+        XCTAssertEqual(store.ingest([bare(t0 - slack)], current: runA.runId, inAppBinaryNames: names, nowMs: now), 1, "at the slack")
+        XCTAssertEqual(store.ingest([bare(t0 - 1)], current: runA.runId, inAppBinaryNames: names, nowMs: now), 1, "within the slack")
+        XCTAssertEqual(store.ingest([bare(t0 - 30 * day)], current: runA.runId, inAppBinaryNames: names, nowMs: now), 0)
     }
 
     func testDuplicatesAndSettledIdsAreNotRecordedAgain() throws {
         let store = try makeStore()
         try start(store)
         let crash = try fixture("crash_sigbus_jit_evidence", at: t0 + 5000)
-        XCTAssertEqual(store.ingest([crash], inAppBinaryNames: names, nowMs: t0 + 10_000), 1)
-        XCTAssertEqual(store.ingest([crash, crash], inAppBinaryNames: names, nowMs: t0 + 10_000), 0)
+        XCTAssertEqual(store.ingest([crash], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 10_000), 1)
+        XCTAssertEqual(store.ingest([crash, crash], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 10_000), 0)
         let recordId = try onlyRecordId()
         XCTAssertNil(json("inbox/\(recordId).json")?.objectValue?["claimedUntilMs"], "unclaimed on arrival")
         XCTAssertEqual(store.claim(max: 10, nowMs: t0 + 20_000).map(\.recordId), [recordId])
         try store.settle(recordId: recordId, delivered: true, nowMs: t0 + 30_000)
         XCTAssertTrue(inboxFiles().isEmpty)
         XCTAssertEqual(json("seen.json"), .object(["version": .integer(1), "ids": .array([.string(recordId)])]))
-        XCTAssertEqual(store.ingest([crash], inAppBinaryNames: names, nowMs: t0 + 40_000), 0)
+        XCTAssertEqual(store.ingest([crash], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 40_000), 0)
     }
 
     func testTheSeenSetKeepsTheLast256IdsNewestLast() throws {
@@ -312,7 +312,7 @@ final class NativeCrashStoreTests: XCTestCase {
         var settled: [String] = []
         for index in 0..<260 {
             let now = t0 + Int64(index) + 1
-            XCTAssertEqual(store.ingest([bare(now)], inAppBinaryNames: names, nowMs: now), 1)
+            XCTAssertEqual(store.ingest([bare(now)], current: runA.runId, inAppBinaryNames: names, nowMs: now), 1)
             let claimed = store.claim(max: 1, nowMs: now)
             XCTAssertEqual(claimed.count, 1)
             try store.settle(recordId: try XCTUnwrap(claimed.first).recordId, delivered: true, nowMs: now)
@@ -325,7 +325,7 @@ final class NativeCrashStoreTests: XCTestCase {
     func testClaimsAreLeasedForTenMinutesAndRetriesForADay() throws {
         let store = try makeStore()
         try start(store)
-        _ = store.ingest([bare(t0 + 1)], inAppBinaryNames: names, nowMs: t0 + 1)
+        _ = store.ingest([bare(t0 + 1)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 1)
         let recordId = try onlyRecordId()
         let claimedAt = t0 + 20_000
         let claimed = store.claim(max: 10, nowMs: claimedAt)
@@ -345,7 +345,7 @@ final class NativeCrashStoreTests: XCTestCase {
     func testClaimReturnsTheOldestFirstUpToMax() throws {
         let store = try makeStore()
         try start(store)
-        _ = store.ingest([bare(t0 + 3), bare(t0 + 1), bare(t0 + 2)], inAppBinaryNames: names, nowMs: t0 + 10)
+        _ = store.ingest([bare(t0 + 3), bare(t0 + 1), bare(t0 + 2)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 10)
         XCTAssertEqual(store.claim(max: 2, nowMs: t0 + 10).map(\.occurredAtMs), [t0 + 1, t0 + 2])
         XCTAssertEqual(store.claim(max: 2, nowMs: t0 + 10).map(\.occurredAtMs), [t0 + 3])
         XCTAssertTrue(store.claim(max: 0, nowMs: t0 + 10).isEmpty)
@@ -355,7 +355,7 @@ final class NativeCrashStoreTests: XCTestCase {
     func testSettleIgnoresUnknownAndPathLikeIds() throws {
         let store = try makeStore()
         try start(store)
-        _ = store.ingest([bare(t0 + 1)], inAppBinaryNames: names, nowMs: t0 + 1)
+        _ = store.ingest([bare(t0 + 1)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 1)
         let before = inboxFiles()
         for recordId in ["../../state", "../state.json", "../../noticebird_native", String(repeating: "f", count: 64), ""] {
             try store.settle(recordId: recordId, delivered: true, nowMs: t0 + 2)
@@ -370,22 +370,46 @@ final class NativeCrashStoreTests: XCTestCase {
         let store = try makeStore()
         try start(store)
         let reports = (0..<25).map { bare(t0 + 100 + Int64($0)) }
-        XCTAssertEqual(store.ingest(reports, inAppBinaryNames: names, nowMs: t0 + 1000), 20)
+        XCTAssertEqual(store.ingest(reports, current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 1000), 20)
         let times = inboxRecords().compactMap { $0["occurredAtMs"]?.integerValue }.sorted()
         XCTAssertEqual(times, (5..<25).map { t0 + 100 + Int64($0) })
         // Older than everything kept: in and out at once.
-        XCTAssertEqual(store.ingest([bare(t0 + 50)], inAppBinaryNames: names, nowMs: t0 + 1000), 0)
+        XCTAssertEqual(store.ingest([bare(t0 + 50)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 1000), 0)
         XCTAssertEqual(inboxFiles().count, 20)
+    }
+
+    func testOverTheCapHangsGoBeforeAnyCrashAndCrashesAreClaimedFirst() throws {
+        let store = try makeStore()
+        try start(store, hangs: true)
+        let crashes = (0..<18).map { bare(t0 + Int64($0)) }
+        let hangs = (0..<5).map { bare(t0 + 1000 + Int64($0), .hang) }
+        XCTAssertEqual(ingest(store, crashes + hangs), 20)
+
+        // Crashes older than every hang still take the hangs' places.
+        XCTAssertEqual(ingest(store, (1...3).map { bare(t0 - Int64($0)) }), 2)
+        XCTAssertEqual(inboxRecords().filter { $0["kind"] == .string("hang") }.count, 0)
+        XCTAssertEqual(ingest(store, [bare(t0 + 5000, .hang)]), 0)
+
+        try store.settle(recordId: store.claim(max: 1, nowMs: t0)[0].recordId, delivered: true, nowMs: t0)
+        try store.settle(recordId: store.claim(max: 1, nowMs: t0)[0].recordId, delivered: true, nowMs: t0)
+        XCTAssertEqual(ingest(store, [bare(t0 - 5000, .hang)]), 1)
+        let claimed = store.claim(max: 20, nowMs: t0 + day)
+        XCTAssertEqual(claimed.count, 19)
+        XCTAssertEqual(claimed.last?.kind, .hang, "the oldest, and still after every crash")
+    }
+
+    private func ingest(_ store: NativeCrashStore, _ reports: [NativeDiagnosticReport]) -> Int {
+        store.ingest(reports, current: runA.runId, inAppBinaryNames: names, nowMs: t0)
     }
 
     func testRecordsExpireAfterThirtyDays() throws {
         let store = try makeStore()
         try start(store)
-        _ = store.ingest([bare(t0 + 10), bare(t0 + 20)], inAppBinaryNames: names, nowMs: t0 + 100)
+        _ = store.ingest([bare(t0 + 10), bare(t0 + 20)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 100)
         let later = t0 + 11 + 30 * day
         XCTAssertEqual(store.claim(max: 10, nowMs: later).map(\.occurredAtMs), [t0 + 20])
         XCTAssertEqual(inboxFiles().count, 1)
-        XCTAssertEqual(store.ingest([bare(later - 30 * day - 1)], inAppBinaryNames: names, nowMs: later), 0)
+        XCTAssertEqual(store.ingest([bare(later - 30 * day - 1)], current: runA.runId, inAppBinaryNames: names, nowMs: later), 0)
     }
 
     func testOptionsGateHangsAndDiskWritesAndStrictDropsMessages() throws {
@@ -393,11 +417,11 @@ final class NativeCrashStoreTests: XCTestCase {
         try start(store, strict: false)
         let hang = try fixture("hang", .hang, at: t0 + 1)
         let diskWrite = try fixture("disk_write_exception", .diskWriteException, at: t0 + 2)
-        XCTAssertEqual(store.ingest([hang, diskWrite], inAppBinaryNames: names, nowMs: t0 + 10), 0)
+        XCTAssertEqual(store.ingest([hang, diskWrite], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 10), 0)
 
         try start(store, strict: true, hangs: true, diskWrites: true)
         let objc = try fixture("crash_objc_exception", at: t0 + 3)
-        XCTAssertEqual(store.ingest([hang, diskWrite, objc], inAppBinaryNames: names, nowMs: t0 + 10), 3)
+        XCTAssertEqual(store.ingest([hang, diskWrite, objc], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 10), 3)
         let records = inboxRecords()
         XCTAssertTrue(records.contains { $0["durationMs"] == .integer(2500) })
         let exception = try XCTUnwrap(records.first { $0["exceptionClass"] != nil })
@@ -408,7 +432,7 @@ final class NativeCrashStoreTests: XCTestCase {
     func testCorruptStrayMisnamedAndTamperedFilesAreDeleted() throws {
         let store = try makeStore()
         try start(store)
-        _ = store.ingest([bare(t0 + 1), bare(t0 + 2)], inAppBinaryNames: names, nowMs: t0 + 10)
+        _ = store.ingest([bare(t0 + 1), bare(t0 + 2)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 10)
         let valid = inboxFiles()
         XCTAssertEqual(valid.count, 2)
         let inbox = v1.appendingPathComponent("inbox")
@@ -442,7 +466,7 @@ final class NativeCrashStoreTests: XCTestCase {
             try fixture("crash_objc_exception", at: t0 + 2),
             bare(t0 + 3),
         ]
-        XCTAssertEqual(store.ingest(reports, inAppBinaryNames: names, nowMs: t0 + 10), 3)
+        XCTAssertEqual(store.ingest(reports, current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 10), 3)
         let claimedAt = t0 + 20
         let claimed = try XCTUnwrap(store.claim(max: 1, nowMs: claimedAt).first)
         XCTAssertEqual(claimed.occurredAtMs, t0 + 1)
@@ -474,7 +498,7 @@ final class NativeCrashStoreTests: XCTestCase {
     func testAStrictStartOverAnUnreadableStateStripsToo() throws {
         let store = try makeStore()
         try start(store, strict: false)
-        XCTAssertEqual(store.ingest([try fixture("crash_objc_exception", at: t0 + 1)], inAppBinaryNames: names, nowMs: t0 + 10), 1)
+        XCTAssertEqual(store.ingest([try fixture("crash_objc_exception", at: t0 + 1)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 10), 1)
         let recordId = try onlyRecordId()
         try Data("garbage".utf8).write(to: v1.appendingPathComponent("state.json"))
         try start(store, strict: true, at: t0 + 20)
@@ -487,7 +511,7 @@ final class NativeCrashStoreTests: XCTestCase {
     func testAStartThatDoesNotSwitchStrictOnLeavesMessagesAlone() throws {
         let store = try makeStore()
         try start(store, strict: false)
-        XCTAssertEqual(store.ingest([try fixture("crash_objc_exception", at: t0 + 1)], inAppBinaryNames: names, nowMs: t0 + 10), 1)
+        XCTAssertEqual(store.ingest([try fixture("crash_objc_exception", at: t0 + 1)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 10), 1)
         let records = inboxRecords()
         XCTAssertNotNil(records.first?["exceptionMessage"])
         try start(store, strict: false, hangs: true, at: t0 + day)
@@ -498,18 +522,18 @@ final class NativeCrashStoreTests: XCTestCase {
         let store = try makeStore()
         try start(store)
         let report = bare(t0 + 1)
-        XCTAssertEqual(store.ingest([report], inAppBinaryNames: names, nowMs: t0 + 1), 1)
+        XCTAssertEqual(store.ingest([report], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 1), 1)
         let first = try onlyRecordId()
         try store.settle(recordId: first, delivered: true, nowMs: t0 + 2)
         let seenFile = v1.appendingPathComponent("seen.json")
         let jvmCrashes = #"[{"pid":4312,"runId":"\#(runA.runId)"}]"#
         try Data(#"{"ids":["\#(first)"],"jvmCrashes":\#(jvmCrashes),"version":1}"#.utf8).write(to: seenFile)
 
-        XCTAssertEqual(store.ingest([report], inAppBinaryNames: names, nowMs: t0 + 3), 0, "its ids still count")
+        XCTAssertEqual(store.ingest([report], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 3), 0, "its ids still count")
         XCTAssertTrue(fileManager.fileExists(atPath: seenFile.path), "not deleted as unreadable")
 
         // A rewrite keeps what iOS uses: `jvmCrashes` is Android's alone.
-        XCTAssertEqual(store.ingest([bare(t0 + 4)], inAppBinaryNames: names, nowMs: t0 + 4), 1)
+        XCTAssertEqual(store.ingest([bare(t0 + 4)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 4), 1)
         let second = try onlyRecordId()
         try store.settle(recordId: second, delivered: true, nowMs: t0 + 5)
         XCTAssertEqual(json("seen.json"), .object(["version": .integer(1), "ids": .array([.string(first), .string(second)])]))
@@ -519,14 +543,14 @@ final class NativeCrashStoreTests: XCTestCase {
         let store = try makeStore()
         try start(store)
         try Data("[1,2".utf8).write(to: v1.appendingPathComponent("seen.json"))
-        XCTAssertEqual(store.ingest([bare(t0 + 1)], inAppBinaryNames: names, nowMs: t0 + 10), 1)
+        XCTAssertEqual(store.ingest([bare(t0 + 1)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 10), 1)
         XCTAssertFalse(fileManager.fileExists(atPath: v1.appendingPathComponent("seen.json").path))
     }
 
     func testWritesLeaveNoTemporaryFiles() throws {
         let store = try makeStore()
         try start(store)
-        _ = store.ingest([bare(t0 + 1), bare(t0 + 2)], inAppBinaryNames: names, nowMs: t0 + 10)
+        _ = store.ingest([bare(t0 + 1), bare(t0 + 2)], current: runA.runId, inAppBinaryNames: names, nowMs: t0 + 10)
         let claimed = store.claim(max: 10, nowMs: t0 + 10)
         try store.settle(recordId: claimed[0].recordId, delivered: true, nowMs: t0 + 11)
         try store.settle(recordId: claimed[1].recordId, delivered: false, nowMs: t0 + 11)

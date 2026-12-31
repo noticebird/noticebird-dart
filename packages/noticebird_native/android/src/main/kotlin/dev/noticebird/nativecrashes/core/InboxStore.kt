@@ -74,6 +74,51 @@ internal data class RunRecord(
         appBuild?.takeIf { it.isNotEmpty() }?.let { put("appBuild", it) }
         put("debugBuild", debugBuild)
     }
+
+    companion object {
+        /** Reads a run, rejecting — by throwing — another version or a malformed value. */
+        fun fromJson(json: Map<String, Any>): RunRecord {
+            require(json["version"] == 1L) { "version" }
+            val pid = requireNotNull(json.optional<Long>("pid")) { "pid" }
+            require(pid in Int.MIN_VALUE..Int.MAX_VALUE) { "pid" }
+            return RunRecord(
+                runId = requireNotNull(json.optional<String>("runId")) { "runId" },
+                pid = pid.toInt(),
+                startedAtMs = requireNotNull(json.optional<Long>("startedAtMs")) { "startedAtMs" },
+                appVersion = json.optional<String>("appVersion"),
+                appBuild = json.optional<String>("appBuild"),
+                debugBuild = json.optional<Boolean>("debugBuild") ?: false,
+            )
+        }
+    }
+}
+
+/**
+ * `runs/<runId>/hang.json`: a main thread that does not answer, as the
+ * [record] it becomes when nothing else reports it. Not [reportable] when it
+ * may only be the `mainThreadHang` of a crash.
+ */
+internal data class OpenHangFile(val record: NativeCrashRecord, val reportable: Boolean) {
+    init {
+        require(record.source == RecordSource.HANG_WATCH && record.runId != null) { "record" }
+    }
+
+    fun toJson(): Map<String, Any> = mapOf(
+        "version" to 1L,
+        "reportable" to reportable,
+        "record" to StoredRecord(record, claimedUntilMs = null).toJson(),
+    )
+
+    companion object {
+        fun fromJson(json: Map<String, Any>): OpenHangFile {
+            require(json["version"] == 1L) { "version" }
+            val record = requireNotNull(json.optional<Map<String, Any>>("record")) { "record" }
+            return OpenHangFile(
+                record = StoredRecord.fromJson(record).record,
+                reportable = requireNotNull(json.optional<Boolean>("reportable")) { "reportable" },
+            )
+        }
+    }
 }
 
 /**
@@ -296,7 +341,11 @@ internal class InboxStore(val directory: File, private val clock: () -> Long) {
         return records
     }
 
-    /** Deletes records older than 30 days, then keeps the newest [MAX_RECORDS]. */
+    /**
+     * Deletes records older than 30 days, then keeps [MAX_RECORDS]: over that,
+     * the hangs and disk writes go first, then the crashes, each the oldest
+     * first.
+     */
     fun trim() {
         val oldest = clock() - MAX_AGE_MS
         val kept = stored().filter { stored ->
@@ -304,15 +353,18 @@ internal class InboxStore(val directory: File, private val clock: () -> Long) {
                 if (!keep) recordFile(stored.recordId).delete()
             }
         }
-        kept.sortedWith(compareByDescending<StoredRecord> { it.record.occurredAtMs }.thenBy { it.recordId })
+        kept.sortedWith(
+            fatalFirst.thenByDescending { it.record.occurredAtMs }.thenBy { it.recordId },
+        )
             .drop(MAX_RECORDS)
             .forEach { recordFile(it.recordId).delete() }
     }
 
     /**
-     * Expires old records, then claims up to [max] of the oldest unclaimed
-     * ones (no lease, or one in the past) for [CLAIM_LEASE_MS]. A record whose
-     * lease cannot be written is not claimed.
+     * Expires old records, then claims up to [max] of the unclaimed ones (no
+     * lease, or one in the past) for [CLAIM_LEASE_MS]: the crashes before the
+     * hangs and disk writes, each the oldest first. A record whose lease
+     * cannot be written is not claimed.
      */
     fun claim(max: Int): List<StoredRecord> {
         if (max <= 0) return emptyList()
@@ -320,7 +372,7 @@ internal class InboxStore(val directory: File, private val clock: () -> Long) {
         val now = clock()
         return stored()
             .filter { it.claimedUntilMs == null || it.claimedUntilMs <= now }
-            .sortedWith(compareBy<StoredRecord> { it.record.occurredAtMs }.thenBy { it.recordId })
+            .sortedWith(fatalFirst.then(oldestFirst))
             .take(max)
             .mapNotNull { stored ->
                 val claimed = stored.copy(claimedUntilMs = now + CLAIM_LEASE_MS)
@@ -372,6 +424,19 @@ internal class InboxStore(val directory: File, private val clock: () -> Long) {
         }
     }
 
+    /**
+     * Gives the crash [crash] the open hang [hang] its run ended in; it keeps
+     * its id.
+     */
+    fun giveHang(crash: StoredRecord, hang: NativeCrashRecord) = writeRecord(
+        crash.copy(
+            record = crash.record.copy(
+                runId = hang.runId,
+                mainThreadHang = MainThreadHang(hang.occurredAtMs, hang.durationMs ?: 0),
+            ),
+        ),
+    )
+
     private fun recordFile(recordId: String) = File(inbox, "$recordId.json")
 
     private fun writeRecord(stored: StoredRecord) =
@@ -391,23 +456,59 @@ internal class InboxStore(val directory: File, private val clock: () -> Long) {
 
     fun hasRun(runId: String): Boolean = File(runs, "$runId/run.json").isFile
 
+    /** Writes [run]'s `run.json`. */
+    fun writeRun(run: RunRecord) = writeAtomic(File(runs, "${run.runId}/run.json"), Json.write(run.toJson()))
+
     /**
-     * Writes [run]'s `run.json`, then keeps the [MAX_RUNS] run directories with
-     * the newest `startedAtMs` — [run]'s always among them — and deletes the
-     * rest. A directory without a readable `run.json` counts as oldest.
+     * Keeps the [MAX_RUNS] run directories with the newest `startedAtMs` —
+     * [currentRunId]'s always among them — and deletes the rest. A directory
+     * without a readable `run.json` counts as oldest.
      */
-    fun writeRun(run: RunRecord) {
-        writeAtomic(File(runs, "${run.runId}/run.json"), Json.write(run.toJson()))
+    fun pruneRuns(currentRunId: String) {
         val others = (runs.listFiles() ?: return)
-            .filter { it.isDirectory && it.name != run.runId }
-            .sortedWith(compareByDescending<File> { startedAtMs(it) ?: Long.MIN_VALUE }.thenBy { it.name })
+            .filter { it.isDirectory && it.name != currentRunId }
+            .sortedWith(compareByDescending<File> { readRun(it)?.startedAtMs ?: Long.MIN_VALUE }.thenBy { it.name })
         others.drop(MAX_RUNS - 1).forEach { it.deleteRecursively() }
     }
 
-    private fun startedAtMs(runDirectory: File): Long? {
+    /** The runs of the ledger, the oldest first. */
+    fun runs(): List<RunRecord> = (runs.listFiles() ?: emptyArray())
+        .mapNotNull(::readRun)
+        .sortedWith(compareBy<RunRecord> { it.startedAtMs }.thenBy { it.runId })
+
+    private fun readRun(runDirectory: File): RunRecord? {
         val json = readJsonObject(File(runDirectory, "run.json"), deleteUnreadable = false) ?: return null
-        return (json["startedAtMs"] as? Long)?.takeIf { json["version"] == 1L }
+        return try {
+            RunRecord.fromJson(json).takeIf { it.runId == runDirectory.name }
+        } catch (_: IllegalArgumentException) {
+            null
+        }
     }
+
+    /** Writes the run's sign of life; throws when the run has no directory. */
+    fun writeAlive(runId: String, aliveAtMs: Long) = replace(
+        File(runs, "$runId/alive.json"),
+        Json.write(mapOf("version" to 1L, "aliveAtMs" to aliveAtMs)),
+    )
+
+    /** Writes the run's open hang; throws when the run has no directory. */
+    fun writeHang(runId: String, hang: OpenHangFile) = replace(hangFile(runId), Json.write(hang.toJson()))
+
+    /** The run's open hang, or null when there is none; one that does not read is deleted. */
+    fun readHang(runId: String): OpenHangFile? = readJsonObject(hangFile(runId))?.let { json ->
+        try {
+            OpenHangFile.fromJson(json).also { require(it.record.runId == runId) { "runId" } }
+        } catch (_: IllegalArgumentException) {
+            deleteHang(runId)
+            null
+        }
+    }
+
+    fun deleteHang(runId: String) {
+        hangFile(runId).delete()
+    }
+
+    private fun hangFile(runId: String) = File(runs, "$runId/hang.json")
 
     // --- files --------------------------------------------------------------
 
@@ -436,14 +537,24 @@ internal class InboxStore(val directory: File, private val clock: () -> Long) {
         return parsed as Map<String, Any>
     }
 
+    /** Writes [target], in a directory made when it is not there, down to the disk. */
     private fun writeAtomic(target: File, text: String) {
         val folder = target.parentFile ?: throw IOException("no parent")
         if (!folder.isDirectory && !folder.mkdirs() && !folder.isDirectory) throw IOException("cannot create $folder")
-        val temporary = File(folder, target.name + TEMPORARY_SUFFIX)
+        replace(target, text) { it.fd.sync() }
+    }
+
+    /**
+     * Writes [text] beside [target] and renames it over it, after [flush].
+     * Without one it is not flushed to the disk: what the kernel holds survives
+     * the death of the process.
+     */
+    private inline fun replace(target: File, text: String, flush: (FileOutputStream) -> Unit = {}) {
+        val temporary = File(target.path + TEMPORARY_SUFFIX)
         try {
             FileOutputStream(temporary).use { out ->
                 out.write(text.toByteArray(Charsets.UTF_8))
-                out.fd.sync()
+                flush(out)
             }
             if (!temporary.renameTo(target)) throw IOException("cannot rename to $target")
         } catch (error: IOException) {
@@ -461,6 +572,9 @@ internal class InboxStore(val directory: File, private val clock: () -> Long) {
         private const val MAX_FILE_BYTES = 256L * 1024
         private const val TEMPORARY_SUFFIX = ".tmp"
         private val RECORD_FILE_NAME = Regex("^[0-9a-f]{64}\\.json$")
+
+        val oldestFirst = compareBy<StoredRecord> { it.record.occurredAtMs }.thenBy { it.recordId }
+        private val fatalFirst = compareByDescending<StoredRecord> { it.record.kind.isFatal }
     }
 }
 

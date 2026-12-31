@@ -1,10 +1,13 @@
 package dev.noticebird.nativecrashes
 
 import android.annotation.SuppressLint
+import android.app.Application
 import android.content.Context
 import android.os.Handler
 import android.os.Looper
+import android.os.SystemClock
 import dev.noticebird.nativecrashes.core.CaptureCore
+import dev.noticebird.nativecrashes.core.HangWatch
 import dev.noticebird.nativecrashes.core.RecordRules
 import dev.noticebird.nativecrashes.core.toHex
 import io.flutter.plugin.common.EventChannel
@@ -12,17 +15,18 @@ import io.flutter.plugin.common.MethodCall
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
 import java.security.SecureRandom
-import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
+import java.util.concurrent.ScheduledExecutorService
+import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
 /**
  * The one collector of this process, shared by every engine that registers
  * the plugin (a headless engine registers it again). The first registration
- * creates the run; every channel call runs on one serial thread, and every
- * reply and arrival goes back on the main thread. Nothing here throws into
- * the host: each entry point catches [Throwable], and a failure replies with
- * an empty result.
+ * creates the run; every channel call and every tick of the hang watch runs on
+ * one serial thread, and every reply and arrival goes back on the main thread.
+ * Nothing here throws into the host: each entry point catches [Throwable], and
+ * a failure replies with an empty result.
  *
  * It holds only the application context, which lives as long as the process.
  */
@@ -31,7 +35,7 @@ internal object ProcessCollector {
     private const val DIRECTORY = "noticebird_native/v1"
 
     private val registered = AtomicBoolean(false)
-    private val executor: ExecutorService = Executors.newSingleThreadExecutor { task ->
+    private val executor: ScheduledExecutorService = Executors.newSingleThreadScheduledExecutor { task ->
         Thread(task, "noticebird_native").apply { isDaemon = true }
     }
     private val main by lazy { Handler(Looper.getMainLooper()) }
@@ -46,6 +50,9 @@ internal object ProcessCollector {
     /** Executor thread only. */
     private var core: CaptureCore? = null
 
+    /** Whether the hang watch's next tick is set. Executor thread only. */
+    private var ticking = false
+
     /** Main thread only: one sink per listening engine. */
     private val sinks = LinkedHashSet<EventChannel.EventSink>()
 
@@ -55,7 +62,9 @@ internal object ProcessCollector {
      */
     fun attach(context: Context) {
         if (this.context == null) this.context = context.applicationContext ?: context
-        if (registered.compareAndSet(false, true)) execute { ensureCore() }
+        if (!registered.compareAndSet(false, true)) return
+        execute { ensureCore() }
+        (this.context as? Application)?.registerActivityLifecycleCallbacks(ForegroundObserver(::setForeground))
     }
 
     fun onMethodCall(call: MethodCall, result: MethodChannel.Result) {
@@ -105,7 +114,9 @@ internal object ProcessCollector {
         val context = context ?: return null
         val created = CaptureCore(
             directory = File(context.noBackupFilesDir, DIRECTORY),
-            platform = AndroidCapturePlatform(context),
+            platform = AndroidCapturePlatform(context) { ping, atMs ->
+                execute { emit(core?.answered(ping, atMs) ?: 0) }
+            },
             runId = newRunId(),
         )
         core = created
@@ -116,6 +127,26 @@ internal object ProcessCollector {
             // enables capture.
         }
         return created
+    }
+
+    /** On the main thread, whose answer to the hang watch this is too. */
+    private fun setForeground(foreground: Boolean) {
+        val atMs = SystemClock.uptimeMillis()
+        execute { emit(ensureCore()?.setForeground(foreground, atMs) ?: 0) }
+    }
+
+    /** Sets the hang watch's next tick while it runs. Executor thread only. */
+    private fun keepTicking() {
+        if (ticking || core?.isWatching != true) return
+        ticking = true
+        executor.schedule(
+            {
+                ticking = false
+                guarded { core?.tick() }
+            },
+            HangWatch.TICK_INTERVAL_MS,
+            TimeUnit.MILLISECONDS,
+        )
     }
 
     /** Runs [work] on the executor and replies its value, or [fallback], on the main thread. */
@@ -146,16 +177,23 @@ internal object ProcessCollector {
     }
 
     private fun execute(work: () -> Unit): Boolean = try {
-        executor.execute {
-            try {
-                work()
-            } catch (_: Throwable) {
-                // Reporting must never affect the host application.
-            }
-        }
+        executor.execute { guarded(work) }
         true
     } catch (_: Throwable) {
         false
+    }
+
+    /**
+     * One task of the executor: [work], and then the hang watch's next tick,
+     * since any task may have started the watch.
+     */
+    private fun guarded(work: () -> Unit) {
+        try {
+            work()
+        } catch (_: Throwable) {
+            // Reporting must never affect the host application.
+        }
+        keepTicking()
     }
 
     private fun onMain(work: () -> Unit) {

@@ -25,7 +25,7 @@ NativeCrashCapture nativeCrashCaptureWithPlatform({
   required EventChannel arrivals,
   required bool supported,
   required bool debugBuild,
-  bool hangs = false,
+  bool hangs = true,
   bool diskWrites = false,
   bool includeDebugBuilds = false,
   DateTime Function()? clock,
@@ -46,12 +46,15 @@ NativeCrashCapture nativeCrashCaptureWithPlatform({
 /// and hands them to the Noticebird client, which delivers them as events:
 ///
 /// - **iOS 15+** — MetricKit crash diagnostics: signal and Mach-exception
-///   crashes, uncaught Objective-C and Swift exceptions, watchdog kills; with
-///   [hangs] and [diskWrites], hang and disk-write diagnostics too.
+///   crashes, uncaught Objective-C and Swift exceptions, watchdog kills,
+///   hangs; with [diskWrites], disk-write diagnostics too.
 /// - **Android 11+ (API 30)** — `ApplicationExitInfo`: native crashes (with
 ///   the tombstone's frames from API 31), ANR kills, foreground low-memory
 ///   kills; on every API level, uncaught JVM exceptions through a handler
 ///   that chains to whatever handler was installed before.
+/// - **Both** — a watch of the main thread, unless [hangs] is false: a hang the
+///   app lived through is reported, and a crash report tells of the hang its
+///   run ended in.
 ///
 /// Nothing of it runs inside a crashing process except that JVM handler: the
 /// operating system keeps the report and the collector reads it on a later
@@ -67,7 +70,7 @@ NativeCrashCapture nativeCrashCaptureWithPlatform({
 /// ```
 final class NativeCrashCapture implements NativeCrashCollector {
   NativeCrashCapture({
-    this.hangs = false,
+    this.hangs = true,
     this.diskWrites = false,
     this.includeDebugBuilds = false,
   }) : _methods = const MethodChannel(nativeMethodChannelName),
@@ -85,7 +88,7 @@ final class NativeCrashCapture implements NativeCrashCollector {
     required EventChannel arrivals,
     required bool supported,
     required bool debugBuild,
-    this.hangs = false,
+    this.hangs = true,
     this.diskWrites = false,
     this.includeDebugBuilds = false,
     DateTime Function()? clock,
@@ -97,7 +100,10 @@ final class NativeCrashCapture implements NativeCrashCollector {
        _clock = clock ?? DateTime.now,
        _bindingReady = bindingReady ?? _servicesBindingReady;
 
-  /// Report iOS hang diagnostics (the main thread hung; the app lived on).
+  /// Report hangs: a main thread, and so Dart, that did not answer for two
+  /// seconds or more in the foreground. On by default. False turns off the
+  /// watch of the main thread on both platforms and MetricKit's hang
+  /// diagnostics on iOS, never a crash report, a watchdog kill or an ANR.
   final bool hangs;
 
   /// Report iOS disk-write exceptions (the app wrote more than allowed).

@@ -24,7 +24,13 @@ before 0.11.0 is meant for release use.
   that run's route and trail. A run with another process id is no longer taken
   for the crashed one: without a match the report goes without a route and a
   trail.
+- A native crash says that its run ended in a hang, when that began and how
+  long it had lasted (`mainThreadHang`).
+- A hang or a disk write delivered during the run it happened in goes to that
+  run, by its process id or run id, with its route and trail. Until now it went
+  to an earlier run or was dropped.
 - For an own `NativeCrashCollector`: `NativeCrashRecord.termination` and
+  `mainThreadHang`, `NativeRecordedRun.aliveAt` and
   `NativeEngineRecord.updatedAt` are new and optional, and
   `NativeRecordedRun.lastAliveAt` answers the run's last sign of life.
 - Breaking for an own `NativeCrashCollector`: `update` takes a function that

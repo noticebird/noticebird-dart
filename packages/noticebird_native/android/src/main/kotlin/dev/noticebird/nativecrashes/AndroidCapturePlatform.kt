@@ -7,8 +7,11 @@ import android.content.pm.ApplicationInfo
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.Process
 import android.os.StrictMode
+import android.os.SystemClock
 import androidx.annotation.RequiresApi
 import dev.noticebird.nativecrashes.core.AppDescription
 import dev.noticebird.nativecrashes.core.AppPaths
@@ -24,10 +27,24 @@ import java.io.InputStream
  * `PackageManager` and `ApplicationInfo` into plain data, each guarded by
  * the API level it needs.
  */
-internal class AndroidCapturePlatform(private val context: Context) : CapturePlatform {
+internal class AndroidCapturePlatform(
+    private val context: Context,
+    /** Takes a ping's answer and its time on [elapsedMs]'s clock, on the main thread. */
+    private val onAnswer: (ping: Int, atMs: Long) -> Unit,
+) : CapturePlatform {
+    private val main = Handler(Looper.getMainLooper())
+
     override val pid: Int = Process.myPid()
 
     override fun nowMs(): Long = System.currentTimeMillis()
+
+    override fun elapsedMs(): Long = SystemClock.uptimeMillis()
+
+    override fun pingMainThread(ping: Int) {
+        main.post { onAnswer(ping, elapsedMs()) }
+    }
+
+    override fun mainThreadStack(): Array<StackTraceElement> = main.looper.thread.stackTrace
 
     override fun describeApp(): AppDescription {
         val info = context.applicationInfo

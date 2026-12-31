@@ -48,10 +48,9 @@ void main() {
         release: 'noticebird_native_example@1.0.0+1',
       ),
       platform: hostPlatformMetadata(),
-      // The one line native capture takes. The lab also reports hangs and
-      // disk writes, and runs in debug builds, so every smoke is visible.
+      // The one line native capture takes. The lab also reports disk writes,
+      // and runs in debug builds, so every smoke is visible.
       nativeCrashes: NativeCrashCapture(
-        hangs: true,
         diskWrites: true,
         includeDebugBuilds: true,
       ),
