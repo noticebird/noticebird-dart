@@ -65,12 +65,11 @@ before 0.11.0 is meant for release use.
   groups of `FeedbackConfig.contextDiagnostics`, sanitised as a feedback report's
   and within 4 KiB: of a Dart error as they are when it is captured, of a native
   crash as its run last had them. The callback is then also asked inside the
-  `captureException` of each event that goes, and, with a native capture, each time
+  `captureException` of each event that is to go, and, with a native capture, each time
   the run state is written, at most twice a second and at a change between
-  foreground and background. An error that work it leaves behind does not catch is
-  then reported by the client, without groups, and does not reach the app's own
-  handler. Never under `regulatedStrict`, and not for the runs before it either
-  once it is turned off.
+  foreground and background. A repeat that a live debug session sends goes without
+  them. Never under `regulatedStrict`, and not for the runs before it either once
+  it is turned off.
 - For an own `NativeCrashCollector`: `NativeCrashRecord.termination` and
   `mainThreadHang`, `NativeRecordedRun.aliveAt`,
   `NativeEngineRecord.startedAt` and `updatedAt`, `NativeRunState.diagnostics` and

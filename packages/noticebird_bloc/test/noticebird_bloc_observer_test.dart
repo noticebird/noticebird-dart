@@ -421,6 +421,56 @@ void main() {
       ]);
     });
 
+    for (final passesOn in [false, true]) {
+      test('of a cached future is a step for each event that awaits it and '
+          '${passesOn ? 'passes it on' : 'lets it go'}', () async {
+        Bloc.observer = const NoticebirdBlocObserver();
+        await runZonedGuarded(() async {
+          final cached = Future<int>.error(
+            const _NetworkError(),
+            StackTrace.current,
+          )..ignore();
+          final bloc = AwaitingBloc(cached, passesOn: passesOn)
+            ..add(1)
+            ..add(2);
+          await pumpEventQueue();
+          bloc.add(3);
+          await bloc.close();
+        }, (_, _) {});
+        expect(await failures(), [
+          for (var i = 0; i < 3; i++) 'AwaitingBloc failed',
+        ]);
+      });
+    }
+
+    test(
+      'of a handler that goes on after its bloc closed is one step',
+      () async {
+        Bloc.observer = const NoticebirdBlocObserver();
+        final uncaught = <Object>[];
+        await runZonedGuarded(() async {
+          final gate = Completer<void>();
+          final bloc = LateBloc(gate.future)..add(1);
+          await pumpEventQueue();
+          final closed = bloc.close();
+          gate.complete();
+          await closed;
+          await pumpEventQueue();
+        }, (error, _) => uncaught.add(error));
+        expect(uncaught, [isStateError]);
+        expect(await failures(), ['LateBloc failed']);
+      },
+    );
+
+    test('of a cubit is a step each time it is reported', () async {
+      Bloc.observer = const NoticebirdBlocObserver();
+      final trace = StackTrace.current;
+      CounterCubit()
+        ..fail(const _NetworkError(), trace)
+        ..fail(const _NetworkError(), trace);
+      expect(await failures(), ['CounterCubit failed', 'CounterCubit failed']);
+    });
+
     test('that comes back without a trace is a new step', () async {
       Bloc.observer = const NoticebirdBlocObserver();
       // ignore: invalid_use_of_protected_member
@@ -517,7 +567,8 @@ final class RefreshToken extends Bloc<ResetPassword, AwaitingPassword?> {
 final class CounterCubit extends Cubit<int> {
   CounterCubit() : super(0);
 
-  void fail(Object error) => addError(error, StackTrace.empty);
+  void fail(Object error, [StackTrace stackTrace = StackTrace.empty]) =>
+      addError(error, stackTrace);
 }
 
 final class CounterBloc extends Bloc<int, int> {
@@ -555,6 +606,31 @@ final class RefusedBloc extends Bloc<int, int> {
 
 final class _NetworkError implements Exception {
   const _NetworkError();
+}
+
+/// Every event awaits the same future, and passes its failure on or lets it
+/// go.
+final class AwaitingBloc extends Bloc<int, int> {
+  AwaitingBloc(Future<int> cached, {required bool passesOn}) : super(0) {
+    on<int>((event, emit) async {
+      try {
+        await cached;
+      } catch (error, stackTrace) {
+        if (!passesOn) rethrow;
+        addError(error, stackTrace);
+      }
+    });
+  }
+}
+
+/// Adds an event once [gate] opens, whether it is closed or not.
+final class LateBloc extends Bloc<int, int> {
+  LateBloc(Future<void> gate) : super(0) {
+    on<int>((event, emit) async {
+      await gate;
+      add(event + 1);
+    });
+  }
 }
 
 /// Every event fails with the same object, a moment after it came in.

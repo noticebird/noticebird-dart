@@ -139,7 +139,11 @@ final class NoticebirdClient {
   /// ([deduplicationKey]): when, and the id of the event that went, for a
   /// [CaptureOutcome.deduplicated] result. The id is null when that event
   /// was dropped.
-  final Map<String, ({DateTime seenAt, String? eventId})> _lastByKey = {};
+  final Map<String, _Seen> _lastByKey = {};
+
+  /// The same for the errors captured in a live debug session, which sends a
+  /// repeat too: apart, so that they suppress nothing once it is over.
+  final Map<String, _Seen> _lastLiveByKey = {};
   String? _userId;
   CrashUser? _user;
   String? _liveDebugSessionId;
@@ -345,57 +349,26 @@ final class NoticebirdClient {
   }
 
   /// What [FeedbackConfig.contextDiagnostics] answers now. A callback that
-  /// throws adds nothing, and neither does one asked again by what it does
-  /// itself, at once or later ([_contextZone]).
+  /// throws adds nothing, and neither does one asked again while it runs, by
+  /// what it does itself.
+  ///
+  /// It runs in the zone of whoever asks, never in one of its own: a future's
+  /// error does not cross into another error zone, so an app would wait for
+  /// ever for a future the callback was the first to touch.
   Map<String, Map<String, Object?>> _contextDiagnostics() {
-    if (_inContext) return const {};
+    if (_takingContext) return const {};
     _takingContext = true;
     try {
-      return runZonedGuarded(
-            () {
-              try {
-                return _snapshot(
-                  _config.feedback?.contextDiagnostics?.call() ?? const {},
-                );
-              } catch (_) {
-                // The app's own code: the report still goes, without its
-                // groups.
-                return const {};
-              }
-            },
-            _captureLeftBehind,
-            zoneValues: {_contextZone: true},
-          ) ??
-          const {};
+      return _snapshot(
+        _config.feedback?.contextDiagnostics?.call() ?? const {},
+      );
+    } catch (_) {
+      // The app's own code: the report still goes, without its groups.
+      return const {};
     } finally {
       _takingContext = false;
     }
   }
-
-  /// Captures [error], which work the context callback left behind did not
-  /// catch. In the app's own handler for such errors the capture of it would
-  /// ask the callback again, which leaves the next one: so it is captured
-  /// here, where the callback is not asked. It is the app's own handler's when
-  /// no capture asks the callback.
-  void _captureLeftBehind(Object error, StackTrace stackTrace) {
-    if (!_sendsDiagnostics || _transport == null) {
-      Zone.current.handleUncaughtError(error, stackTrace);
-      return;
-    }
-    _debugNote('contextDiagnostics left an error behind: $error');
-    runZoned(
-      () => unawaited(captureException(error, stackTrace)),
-      zoneValues: {_contextZone: true},
-    );
-  }
-
-  /// Marks the zone the context callback runs in, and so all it leaves
-  /// behind.
-  final Object _contextZone = Object();
-
-  /// Whether this is the doing of the context callback: while it runs, also
-  /// of a listener it calls in another zone, and of what it left behind.
-  bool get _inContext => _takingContext || Zone.current[_contextZone] == true;
 
   bool _takingContext = false;
 
@@ -863,27 +836,28 @@ final class NoticebirdClient {
       final whole = _writeWithinLimit(event);
       builtId = event.eventId;
       final now = _clock().toUtc();
-      if (!_isLiveDebugSessionActiveAt(now)) {
-        key = deduplicationKey(event);
-        _lastByKey.removeWhere(
-          (_, seen) =>
-              now.difference(seen.seenAt) >= _config.deduplicationWindow,
-        );
-        final seen = _lastByKey[key];
+      final live = _isLiveDebugSessionActiveAt(now);
+      final errorKey = deduplicationKey(event);
+      final seen = _seenBefore(
+        live ? _lastLiveByKey : _lastByKey,
+        errorKey,
+        now,
+        event.eventId,
+      );
+      if (!live) {
         if (seen != null) {
           return CaptureResult(
             CaptureOutcome.deduplicated,
             eventId: seen.eventId,
           );
         }
-        _lastByKey[key] = (seenAt: now, eventId: event.eventId);
-        while (_lastByKey.length > _config.maxDeduplicationEntries) {
-          _lastByKey.remove(_lastByKey.keys.first);
-        }
+        key = errorKey;
       }
-      // Last: the app is asked for an event that goes, and nothing its
-      // callback does changes what the event says.
-      final diagnostics = _eventDiagnostics(error);
+      // Last: nothing the app's callback does changes what the event says. A
+      // repeat, which only a live debug session sends, goes without asking:
+      // work the callback leaves behind can fail, and the capture of that
+      // would ask again, without end.
+      final diagnostics = seen == null ? _eventDiagnostics(error) : null;
       final written = whole != null && diagnostics == null
           ? whole
           : _write(
@@ -910,6 +884,26 @@ final class NoticebirdClient {
       _forgetEventId(key, builtId);
       return const CaptureResult(CaptureOutcome.dropped);
     }
+  }
+
+  /// What [byKey] holds of an error with [key] within the deduplication
+  /// window; when that is nothing it answers `null` and keeps [eventId] as the
+  /// first.
+  _Seen? _seenBefore(
+    Map<String, _Seen> byKey,
+    String key,
+    DateTime now,
+    String eventId,
+  ) {
+    byKey.removeWhere(
+      (_, seen) => now.difference(seen.seenAt) >= _config.deduplicationWindow,
+    );
+    if (byKey[key] case final seen?) return seen;
+    byKey[key] = (seenAt: now, eventId: eventId);
+    while (byKey.length > _config.maxDeduplicationEntries) {
+      byKey.remove(byKey.keys.first);
+    }
+    return null;
   }
 
   /// A dropped event still suppresses its repeats within the window, but
@@ -1197,10 +1191,10 @@ final class NoticebirdClient {
   }
 
   /// The app's groups a native crash of this run would carry, asked anew.
-  /// For what the app's callback does itself ([_inContext]), the ones it
-  /// answered last: a step it adds may write the run state.
+  /// While the app's callback runs, the ones it answered last: a step it adds
+  /// itself may write the run state.
   Map<String, Map<String, Object>> _nativeRunDiagnostics() {
-    if (!_sendsDiagnostics || _inContext) return _runDiagnostics;
+    if (!_sendsDiagnostics || _takingContext) return _runDiagnostics;
     return _runDiagnostics = DiagnosticGroups.toJson(_crashDiagnostics());
   }
 
@@ -1784,6 +1778,9 @@ final class _Rerun {
     }
   }
 }
+
+/// An error captured before: when, and the id of its event.
+typedef _Seen = ({DateTime seenAt, String? eventId});
 
 /// Prints [note] in a debug build, where someone looks; nothing in a
 /// release build.

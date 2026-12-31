@@ -48,10 +48,5 @@ final class FeedbackConfig {
   /// the app records steps, the first time right after the client is made. So
   /// answer what is at hand, without work, change nothing, and never create a
   /// service in it.
-  ///
-  /// It runs in a zone of its own. With `crashDiagnostics` the client itself
-  /// reports an error that work it leaves behind does not catch, so the app's own
-  /// handler does not see it. That event goes without these groups, as does an
-  /// error the callback or that work reports itself.
   final Map<String, Map<String, Object?>> Function()? contextDiagnostics;
 }
