@@ -250,8 +250,8 @@ final class _BlocFacts {
     return false;
   }
 
-  /// An event is done, and its handler's error reported: what comes now is
-  /// another failure, also with the same objects, which a future that several
-  /// events await gives each of them.
+  /// An event is done, and its handler's error reported: what comes now counts
+  /// as another failure, also with the same objects, which a future that
+  /// several events await gives each of them.
   void handled() => _reported = null;
 }

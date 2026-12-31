@@ -256,7 +256,9 @@ final class NoticebirdConfig {
   /// The callback never costs a report. One that throws gives that event no
   /// groups, one that is slow holds the event up, and an error it reports
   /// itself while it runs goes without them. An error of work it leaves behind,
-  /// reported later, is one like any other, and the callback is asked for it too.
+  /// reported later, is one like any other, and the callback is asked for it too:
+  /// it starts none, as work that fails after [deduplicationWindow] each time
+  /// goes round without end.
   ///
   /// `false` (the default) neither asks for them nor keeps or sends them, those
   /// an earlier run kept included. Never under

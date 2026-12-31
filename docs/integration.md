@@ -795,9 +795,10 @@ analysis with the report: [`feedback-code-analysis/`](feedback-code-analysis/REA
 ## 7. Live debug sessions
 
 While a live debug session is active, the deduplication window is bypassed
-(every capture sends) and every `addBreadcrumb` call also streams immediately
-as a synthetic event, so a support engineer can watch breadcrumbs arrive
-without waiting for a real crash — no new transport or wire format involved.
+(every capture sends, a repeat within it without `crashDiagnostics`' groups)
+and every `addBreadcrumb` call also streams immediately as a synthetic event,
+so a support engineer can watch breadcrumbs arrive without waiting for a real
+crash — no new transport or wire format involved.
 
 ```dart
 Noticebird.startLiveDebugSession(

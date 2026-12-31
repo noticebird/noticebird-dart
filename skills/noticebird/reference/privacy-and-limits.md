@@ -20,7 +20,7 @@ the trail of a feedback report) and keeps the other defaults.
 | `maxBreadcrumbs` | 50 | 0–50 (per event) |
 | `breadcrumbBuffer` | `maxBreadcrumbs` | `maxBreadcrumbs`–200 (kept in memory for `recentBreadcrumbs`) |
 | `maxDeduplicationEntries` | 100 | 1–1000 |
-| `deduplicationWindow` | 1 minute | any non-negative `Duration` |
+| `deduplicationWindow` | 1 minute | any non-negative `Duration`; at zero nothing is a repeat, and with `crashDiagnostics` a callback that leaves failing work behind is asked again for each of its errors, without end |
 
 ## Crash events
 
@@ -107,7 +107,9 @@ What this lets through:
 
 - a password that is itself a word of the list (`password is expired`);
 - an all-letter password further on in the clause (`password for bob is hunter`), or one in
-  quotes that nothing leads to (`password refused, "hunter two"`);
+  quotes that nothing leads to (`password refused, "hunter two"`), where a name is as
+  likely: `password saved as "hunter two"`, `password of bob: "hunter two"`,
+  `new token issued: "abcdefghij"`;
 - of a value of several words without quotes all but the first
   (`{password: hunter two}`), under a key in quotes the first too
   (`{"password": hunter two}`), and of a list all but its first word

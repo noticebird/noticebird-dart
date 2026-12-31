@@ -124,6 +124,7 @@ String redactSpokenCredentials(String text, {required String replacement}) {
     previous = word;
     final core = _core(word);
     if (_changed.contains(core) ||
+        _renewed.contains(core) ||
         _handedOver.contains(core) ||
         verb.isEmpty && _belongsTo.contains(core)) {
       verb = core;
@@ -194,9 +195,9 @@ _Quoted _readQuoted(String quoted, _Watch watch, {required bool led}) {
 /// `message: "…"`.
 bool _leadsToQuoted(String previous, String verb) {
   final core = _core(previous);
-  return _handedOver.contains(core) ||
-      _changed.contains(core) ||
-      (_changed.contains(verb) && _changeLinks.contains(core)) ||
+  if (_handedOver.contains(core) || _changed.contains(core)) return true;
+  if (_renewed.contains(verb)) return core == 'to';
+  return (_changed.contains(verb) && _changeLinks.contains(core)) ||
       (verb.isNotEmpty && _asLinks.contains(core)) ||
       (verb.isNotEmpty && previous.endsWith(':') && !_isPlain(previous));
 }
@@ -369,6 +370,10 @@ const _changed = {
   'gewijzigd', 'ingesteld', 'veranderd',
 };
 const _changeLinks = {'from', 'into', 'naar', 'op', 'to', 'with'};
+
+/// The words that say a new credential came. Only `to` leads to it, as a name
+/// often says who fetched it: `token refreshed from "SessionBloc"`.
+const _renewed = {'refreshed', 'renewed'};
 
 /// What stands between a credential and its value after a word that says it was
 /// changed or handed over: `given as "…"`.
