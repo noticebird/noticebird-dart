@@ -1603,8 +1603,8 @@ final class NoticebirdClient {
   /// are read, and no line they end in.
   ///
   /// Past the 50 a frame is kept only while the trace holds fewer than
-  /// [groupedFrames] of those an error is grouped by ([isGroupedFrame]), so a
-  /// recursion of closures does not cut them off.
+  /// [maxGroupedFrames] of those an error is grouped by ([isGroupedFrame]), so
+  /// a recursion of closures does not cut them off.
   static String _sanitizeStack(String source) {
     final end = source.length <= _maxStackRead
         ? source.length
@@ -1612,7 +1612,7 @@ final class NoticebirdClient {
     final frames = <String>[];
     var grouped = 0;
     for (final line in source.substring(0, end).split('\n')) {
-      if (frames.length >= _maxFrames && grouped >= groupedFrames) break;
+      if (frames.length >= _maxFrames && grouped >= maxGroupedFrames) break;
       final frame = _parseFrame(line.trim(), '${frames.length}');
       if (frame == null) continue;
       final rendered = _renderFrame(frame);

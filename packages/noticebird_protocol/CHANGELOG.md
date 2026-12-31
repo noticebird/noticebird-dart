@@ -38,6 +38,8 @@ Changes:
   rules.
 - `DiagnosticGroups.check` and `DiagnosticGroups.toJson`: the check of typed
   groups, and their wire form.
+- `groupedFrames`: the frames a Dart error is known by, for the client that
+  deduplicates and the platform that groups.
 
 ## 0.10.1
 
