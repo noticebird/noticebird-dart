@@ -71,7 +71,8 @@ String redactSpokenCredentials(String text, {required String replacement}) {
   // The last word of the clause that says a credential was changed or handed
   // over, or else that it is for someone.
   var verb = '';
-  // Whether the clause says a new credential came.
+  // Whether what stands before this word, but for a `to`, is one of [_renewed]
+  // or the credential one of them came before.
   var renewed = false;
   var at = 0;
   while (at < text.length) {
@@ -132,7 +133,7 @@ String redactSpokenCredentials(String text, {required String replacement}) {
         verb.isEmpty && _belongsTo.contains(core)) {
       verb = core;
     }
-    renewed = renewed || _renewed.contains(core);
+    if (core != 'to') renewed = _renewed.contains(core);
     at += word.length;
   }
   out.write(text.substring(at));
@@ -375,8 +376,9 @@ const _changed = {
 };
 const _changeLinks = {'from', 'into', 'naar', 'op', 'to', 'with'};
 
-/// The words that say a new credential came. Only `to` leads to it, as a name
-/// often says who fetched it: `token refreshed from "SessionBloc"`.
+/// The words that say a new credential came. Only `to` right after one, or after
+/// the credential, leads to it, as a name often says who fetched it or what
+/// came next: `token refreshed from "SessionBloc"`, `going to "HomePage"`.
 const _renewed = {'refreshed', 'renewed'};
 
 /// What stands between a credential and its value after a word that says it was

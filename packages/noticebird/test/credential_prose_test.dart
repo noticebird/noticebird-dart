@@ -69,6 +69,8 @@ void main() {
       'Token refreshed by AuthBloc: "socket closed"',
       'Token renewed as "SessionBloc"',
       'Refreshed the token from "SessionBloc"',
+      'Token refreshed, going to "HomePage"',
+      'Refreshed the token, going back to "/settings/account"',
       'token of relation: "sessions" missing',
       'token stored as "auth_sessions"',
       'password authentication failed for user "postgres" (SQLSTATE 28P01)',
