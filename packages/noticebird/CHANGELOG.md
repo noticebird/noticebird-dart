@@ -79,7 +79,9 @@ before 0.11.0 is meant for release use.
   `password for bob is hunter2`), one after the name of a way to authorize
   (`Authorization: Bearer abc`, of which only `Bearer` went), one in quotes with
   its spaces, one under a key in quotes (`{"password":"hunter2"}`) and one after
-  `API key` as two words. Of `token abc123` the word `token` is kept.
+  `API key` as two words. Of `token abc123` the word `token` is kept. The
+  login in a URL goes too (`postgres://user:password@host`), and so does what
+  follows `Incorrect API key provided:`.
 - A text that ends in a credential word keeps it, with a full stop after it
   (`deleteDeviceToken` → `deleteDeviceToken.`), where it became `[REDACTED]`.
   A breadcrumb's action, category or detail, a dependency's name or code and a
@@ -87,8 +89,20 @@ before 0.11.0 is meant for release use.
   `bearer`.
 - A `groupingKey` part that holds a credential word may read differently than
   before, and then groups into a new issue. An event without a `groupingKey`
-  groups as it did, except a native crash with a frame in an app image whose name
-  ends in a credential word.
+  groups as it did, except a native crash with a frame in an image, the app's
+  or the system's, whose name ends in a credential word.
+- The time redaction takes no longer depends on the shape of a text, and is
+  bounded for every value of an event. Until now a long text without spaces
+  (Base64, a minified body) took the square of its length: 60,000 characters
+  held the app's isolate for some 40 seconds. Of a text longer than twice its
+  field's maximum plus 1000 characters only that start is read. What is behind
+  it is never sent; where redaction made the start so short that its end shows,
+  `[REDACTED]` stands for the rest. So a text that is one unbroken run past
+  that length is sent as `[REDACTED]`, where its first characters were, and a
+  `groupingKey` part of that shape groups anew.
+- Of a stack trace the first 256 KiB are read, and a line over 1000 characters
+  is left out. An `extra` whose strings alone pass a whole event's 64 KiB is
+  not read further: that event is dropped, as it was.
 
 ## 0.10.1
 

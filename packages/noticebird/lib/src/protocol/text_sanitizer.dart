@@ -9,24 +9,54 @@ import 'credential_prose.dart';
 /// pair, which no JSON store takes, becomes U+FFFD first
 /// ([replaceUnpairedSurrogates]). [replacement] is as in [redactCrashText].
 ///
-/// The whole text is redacted before it is cut, so a cut never leaves a
-/// part of a value that was redacted whole. No pattern needs a boundary
-/// after its match, so a cut makes no match either; it can end the text on a
-/// credential word, which is closed as [redactCrashText] closes one, within
-/// [maxLength].
+/// Of a long [source] only the start is read ([_startOf]), so the work is
+/// bounded whatever a host hands in. It is redacted before it is cut, so a
+/// cut never leaves a part of a value that was redacted whole. No pattern
+/// needs a boundary after its match, so a cut makes no match either; it can
+/// end the text on a credential word, which is closed as [redactCrashText]
+/// closes one, within [maxLength].
 String sanitizeCrashText(
   String source, {
   required int maxLength,
   String replacement = _redacted,
-}) {
-  final redacted = _redactValues(
-    replaceUnpairedSurrogates(source),
-    replacement,
-  );
-  return _closeCredentialWord(
-    cutText(redacted, maxLength),
-    maxLength: maxLength,
-  );
+}) => _cutRedacted(_redactStart(source, maxLength, replacement), maxLength);
+
+/// [redacted] cut to [maxLength], a credential word at its end closed.
+String _cutRedacted(String redacted, int maxLength) =>
+    _closeCredentialWord(cutText(redacted, maxLength), maxLength: maxLength);
+
+/// The start of [source] a value of [maxLength] is cut from, redacted.
+String _redactStart(String source, int maxLength, String replacement) =>
+    _redactValues(
+      replaceUnpairedSurrogates(_startOf(source, maxLength, replacement)),
+      replacement,
+    );
+
+/// How much of a text is read to make a value of [maxLength]: more than it
+/// can carry, for a redaction can shorten what came before the cut.
+int _readLength(int maxLength) => 2 * maxLength + 1000;
+
+/// [source], or the start of one over [_readLength] with [replacement] in
+/// place of all that comes after.
+///
+/// The end of what is read can fall inside a value, and the part before it
+/// need not look like one (`person@exam`, `06 1234`). So what can be the
+/// start of an identifier there goes: the run of characters one is written
+/// in, however long, the digits before it, and the login a URL may start
+/// with. What is left of a credential is found by the word before it, and a
+/// word [replacement] is attached to reads as a value there
+/// ([redactSpokenCredentials]).
+String _startOf(String source, int maxLength, String replacement) {
+  final length = _readLength(maxLength);
+  if (source.length <= length) return source;
+  final start = cutText(source, length)
+      .replaceFirst(_identifierAtEnd, '')
+      .replaceFirst(_phoneNumberAtEnd, '')
+      .replaceFirst(_loginAtEnd, '');
+  final spaced =
+      start.isNotEmpty &&
+      _whitespace.matchAsPrefix(source, start.length) != null;
+  return '$start${spaced ? ' ' : ''}$replacement';
 }
 
 /// [source] with every match of the protocol's [PrivacyPatterns], and of
@@ -44,16 +74,24 @@ String sanitizeCrashText(
 /// Each match becomes [replacement], `[REDACTED]` by default; a value whose
 /// protocol field allows fewer characters (an image name) passes one it
 /// allows. No pattern may match it.
+///
+/// It reads the whole of [source], in time that grows with its length;
+/// [sanitizeCrashText] bounds that.
 String redactCrashText(String source, {String replacement = _redacted}) =>
     _closeCredentialWord(_redactValues(source, replacement));
 
 /// [source] with every credential, identifier and health value redacted.
 /// The rules run until nothing changes, since a redaction can set off a
-/// match the rules before it did not see.
+/// match the rules before it did not see. Each takes time in proportion to
+/// the text, whatever its shape: none starts anew at every character of a
+/// long run.
 String _redactValues(String source, String replacement) {
   var value = source;
   for (var round = 0; round < _maxRounds; round++) {
-    var redacted = value;
+    var redacted = value.replaceAllMapped(
+      _tokenLike,
+      (match) => match[1] == null ? match[0]! : replacement,
+    );
     for (final pattern in _credentialPatterns) {
       redacted = redacted.replaceAll(pattern, replacement);
     }
@@ -104,9 +142,8 @@ String? sanitizeRouteTemplate(String route) => route.startsWith('/')
 /// namespaces with dots, an address or a token its dots with underscores,
 /// and a symbol ending in a credential word gets an underscore after it, cut
 /// so that it stays within [NativeFrame.maxSymbolLength]. An empty symbol
-/// becomes `_`. A symbol's
-/// characters allow no e-mail address, UUID or whitespace; a caller whose
-/// symbol may hold more checks what it sends.
+/// becomes `_`. A symbol's characters allow no e-mail address, UUID or
+/// whitespace; a caller whose symbol may hold more checks what it sends.
 String respellSymbol(String symbol) {
   var safe = shortenDigitRuns(symbol);
   if (_assignmentLike.hasMatch(safe)) safe = safe.replaceAll(':', '.');
@@ -129,8 +166,11 @@ String shortenDigitRuns(String value) =>
 
 /// [value] as an event carries it: a string redacted and shortened to the
 /// protocol's [maxTagValueLength], any other scalar as it is.
-TagScalar sanitizeTagValue(TagScalar value) =>
-    value is String ? clampTagValue(redactCrashText(value)) : value;
+TagScalar sanitizeTagValue(TagScalar value) => value is String
+    ? clampTagValue(
+        _closeCredentialWord(_redactStart(value, maxTagValueLength, _redacted)),
+      )
+    : value;
 
 /// [groupingKey] as an event carries it: each part redacted and shortened
 /// to the protocol's [CrashEvent.maxGroupingKeyPartLength], empty parts left
@@ -238,13 +278,12 @@ SanitizedBreadcrumb sanitizeBreadcrumb(
       .replaceAll('\u0000', '')
       .replaceAll(TypedBreadcrumb.lineBreakPattern, ' ')
       .replaceAll(TypedBreadcrumb.controlPattern, ' ');
-  var message = sanitizeCrashText(
-    oneLine,
-    maxLength: TypedBreadcrumb.maxMessageLength,
-  );
+  const maxLength = TypedBreadcrumb.maxMessageLength;
+  final redacted = _redactStart(oneLine, maxLength, _redacted);
+  var message = _cutRedacted(redacted, maxLength);
   var messageCut =
-      redactCrashText(replaceUnpairedSurrogates(oneLine)).length >
-      TypedBreadcrumb.maxMessageLength;
+      oneLine.length > _readLength(maxLength) ||
+      message != _closeCredentialWord(redacted);
   TypedBreadcrumb step() => TypedBreadcrumb(
     at: breadcrumb.at.toUtc(),
     message: message,
@@ -343,8 +382,7 @@ bool _keepsEntry(String name, Object value, {required bool strict}) =>
 /// after it as a credential (it ends in `bearer`). Another credential word
 /// at its end (`auth.refreshToken`) names one and holds none.
 bool _holdsMatch(String text) =>
-    _redactValues(text, _redacted) != text ||
-    _valuePatterns.any((pattern) => pattern.hasMatch('$text\n_'));
+    _redactValues(text, _redacted) != text || _bearerToken.hasMatch('$text\n_');
 
 /// Every round that changes the text turns a match into the replacement,
 /// which no pattern matches, so the fixed point comes within a few rounds; the
@@ -357,24 +395,63 @@ const _redacted = '[REDACTED]';
 /// protocol's patterns on purpose. They run first, so a value goes with its
 /// scheme or its quotes.
 final _credentialPatterns = _expressions([
-  // A three-part token whose payload is not JSON (an encrypted JWT).
-  r'eyJ[\w-]+\.[\w-]+\.[\w-]+',
   '$spokenCredentialWord\\s*$_assigns\\s*$_assigned',
-  // An assignment to a word in quotes, as JSON writes one. A letter after
-  // the colon is prose: `no value for "token": check the settings`.
-  '$spokenCredentialWord$_quotes\\s*$_assigns\\s*(?=[^\\sA-Za-z>])$_assigned',
-  // An assignment at the end, which would take the next value as its own.
-  '$spokenCredentialWord\\s*$_assigns\\s*\$',
+  // An assignment to a word in quotes, as JSON writes one. A word after the
+  // colon is prose unless the entry ends with it (`{"token": abc}`) or it
+  // is a key itself: `no value for "token": check the settings`.
+  '$spokenCredentialWord$_quotes\\s*$_assigns\\s*'
+      '(?=[^\\sA-Za-z>]|[^\\s,}]{1,200}[,}]|'
+      '$_upToAssignment*$_assignment)$_assigned',
+  // The login in a URL: `postgres://user:password@host`.
+  '$_login(?=@)',
 ]);
 
 /// The protocol's patterns, after two wider ones, so a health value goes as
-/// a whole.
+/// a whole. [PrivacyPatterns.jwt] is left to [_tokenLike], and
+/// [PrivacyPatterns.email] reads a run of an address's characters from its
+/// start only: a later start finds no other `@`, and trying each costs the
+/// square of the run's length.
 final _valuePatterns = _expressions([
   // A UUID-shaped hex run of any version.
   r'\b[0-9a-fA-F]{8}-[0-9a-fA-F-]{27}',
   _healthValue,
-  ...PrivacyPatterns.all,
+  for (final pattern in PrivacyPatterns.all)
+    if (pattern == PrivacyPatterns.email)
+      '(?<![\\w.+-])$pattern'
+    else if (pattern != PrivacyPatterns.jwt)
+      pattern,
 ]);
+
+/// `eyJ` and what is attached to it, and as group 1 what makes it a token:
+/// two more parts. Wider than [PrivacyPatterns.jwt], whose payload is JSON
+/// (an encrypted JWT's is not). A run without them is taken in one match, so
+/// that no `eyJ` further on in it is tried again.
+final _tokenLike = RegExp(
+  r'eyJ[\w-]+(\.[\w-]+\.[\w-]+)?',
+  caseSensitive: false,
+);
+
+final _bearerToken = RegExp(PrivacyPatterns.bearerToken, caseSensitive: false);
+
+/// A run at the end of the characters an e-mail address, a token, a UUID or
+/// an IPv4 address is written in.
+final _identifierAtEnd = RegExp(r'(?<![\w.+@-])[\w.+@-]+$');
+
+/// A run at the end of the characters a phone number is written in, with the
+/// identifier its digits may be the end of (`10.20.30.40 `).
+final _phoneNumberAtEnd = RegExp(
+  r'(?:(?<![\w.+@-])[\w.+@-]*[A-Za-z_.@](?=[\d+-]))?(?<![\d\s()+-])(?=[\s()+-]*\d)'
+  r'[\d\s()+-]+$',
+);
+
+/// A URL that ends before its host does, so that a login may stand there.
+final _loginAtEnd = RegExp('$_login\$');
+final _whitespace = RegExp(r'\s');
+
+/// The login of a URL. A password may hold a slash that should have been
+/// encoded; a port before one is no password. That part has a longest length,
+/// for a run of URLs without spaces is read from each of them.
+const _login = r'(?<=://)(?:[^\s/]+|[^\s/:@]*:(?!\d+[/?#])[^\s@]{1,200})';
 
 /// The quotes that close a key, escaped or not.
 const _quotes = r"""[\\"'`]+""";
@@ -382,12 +459,37 @@ const _quotes = r"""[\\"'`]+""";
 /// What stands between a word and the value assigned to it.
 const _assigns = '(?:=>|[:=]+)';
 
-/// An assigned credential: the names of a way to authorize and the words
-/// that end in a credential word before it (`Basic …`, `Bearer token …`),
-/// and the value, whole when it is in quotes or a health value.
+/// A key and what assigns to it: a credential word, in quotes or not.
+final _assignment = '$spokenCredentialWord(?:$_quotes)?\\s*$_assigns';
+
+/// Words in quotes that end in a key, and what assigns to it. A quote that was
+/// never closed takes the quote after the next key for its end
+/// (`password: "x, "my token": "abc"`).
+final _keyInQuotes =
+    '$quotedValue(?<=$spokenCredentialWord$_quotes)\\s*$_assigns';
+
+/// Characters of one word up to the next [_assignment] in it.
+final _upToAssignment = '(?:(?!$_assignment)\\S)';
+
+/// An assigned credential: what stands before its value, and the value,
+/// whole when it is in quotes or a health value, or the end of the text,
+/// where the next value of the event would be read as its value.
+///
+/// Before it stand the names of a way to authorize (`Basic …`), words that
+/// end in a credential word (`Bearer token …`) and other keys
+/// (`token: password: …`). A key with a value of its own is never the value,
+/// nor a part of it, so one that has none does not take the next key for it
+/// (`Authorization: Basic`, a line break, `password: …`).
+///
+/// There is one way to read a text by this, and it always ends in a value or
+/// at the end, so its time stays in proportion to the text.
 final _assigned =
-    '(?:(?:basic|digest|negotiate|ntlm|\\S*$spokenCredentialWord)\\s+)*'
-    '(?:$quotedValue|\\W*$_healthValue|\\S+)';
+    '(?:$_upToAssignment*$_assignment\\s*|$_keyInQuotes\\s*|'
+    '$authorizationScheme\\s+|'
+    '$_upToAssignment*$spokenCredentialWord\\s+)*'
+    '(?:$quotedValue(?:(?!$credentialWordAhead)$_upToAssignment)*|'
+    '\\W*$_healthValue$_upToAssignment*|'
+    '$_upToAssignment+|\$)';
 
 /// A health value up to the next separator.
 final _healthValue =
@@ -403,7 +505,7 @@ final _assignmentLike = RegExp(
   caseSensitive: false,
 );
 final _dottedValue = RegExp(
-  '${PrivacyPatterns.ipv4}|${PrivacyPatterns.jwt}',
+  '${PrivacyPatterns.ipv4}|${_tokenLike.pattern}',
   caseSensitive: false,
 );
 final _endsInCredentialWord = RegExp(

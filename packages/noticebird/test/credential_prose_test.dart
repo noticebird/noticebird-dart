@@ -51,6 +51,9 @@ void main() {
       'token refused by https://api.example.com/v1/lists',
       'Tokenizer error in tokens.json',
       'no value for "token": check the settings',
+      'token rejected ("not found")',
+      'the token of http://a.nl:8080/@bob',
+      'token refused by HTTP/1.1 at 10:05:12Z, 0x80090030 on iPhone15,2',
       'token is niet beschikbaar',
       'het token ontbreekt',
       'de password reset is mislukt',
@@ -101,6 +104,38 @@ void main() {
       ('Bearer eyJabc', '[REDACTED]'),
       ('Bearer token missing', '[REDACTED] missing'),
       ('token: null', '[REDACTED]'),
+      // A key with a value of its own is never the value of the one before.
+      ('authorization: Bearer \nx-api-key: abc123', '[REDACTED]'),
+      ('Authorization: Basic\nPassword: hunter2', '[REDACTED]'),
+      ('Authorization: Bearer token: abc123', '[REDACTED]'),
+      ('auth_token = bearer\npassword = hunter2', 'auth_[REDACTED]'),
+      ('api_key = my_token\npassword = hunter2', '[REDACTED]'),
+      ('authorization: basic password: hunter2', '[REDACTED]'),
+      ('token = secret\npassword => hunter2', '[REDACTED]'),
+      ('API key: token = abc123', '[REDACTED]'),
+      ('api_key => x-api-key: abc123', '[REDACTED]'),
+      ('Invalid token: password: hunter2', 'Invalid [REDACTED]'),
+      ('token: a,password: hunter2', '[REDACTED]'),
+      ('{"token":"a","password": "hunter2"}', '{"[REDACTED]'),
+      ('token=\npassword=hunter2', '[REDACTED]'),
+      ('password "hunter two"', 'password [REDACTED]'),
+      ('password set to "hunter two"', 'password set to [REDACTED]'),
+      ('password provided ("hunter two")', 'password provided [REDACTED]'),
+      ('password provided `hunter`', 'password provided [REDACTED]'),
+      (
+        'Incorrect API key provided: sk-abcdef. Find it at https://a.nl/keys.',
+        'Incorrect API key provided: [REDACTED] Find it at https://a.nl/keys.',
+      ),
+      ('postgres://bob:p%40ss@db:5432/x', 'postgres://[REDACTED]@db:5432/x'),
+      ('https://bob:hunter@host.nl/x', 'https://[REDACTED]@host.nl/x'),
+      ('https://hunter@host.nl/x', 'https://[REDACTED]@host.nl/x'),
+      ('{"password": hunter}', '{"[REDACTED]'),
+      ('token":' * 20 + 'abc', '[REDACTED]'),
+      ('postgres://bob:hun/ter@db/x', 'postgres://[REDACTED]@db/x'),
+      ('password: "x, "token is abc123', '[REDACTED]token is [REDACTED]'),
+      ('password manager', 'password [REDACTED]'),
+      ('api key is:glucose: 5.4 mmol', 'api key [REDACTED]'),
+      ('password: "x, my token": "abc123 def" y', '[REDACTED] y'),
       ('token=abc and more', '[REDACTED] and more'),
       ('Authorization: Bearer abc.def', '[REDACTED]'),
       ('Authorization: Basic dXNlcjpwYXNz', '[REDACTED]'),
@@ -165,5 +200,12 @@ void main() {
         expect(matches(cut), isFalse, reason: cut);
       }
     }
+  });
+
+  test('a credential attached to a health measure without a value goes', () {
+    expect(
+      redactCrashText('token is abc123,glucose:'),
+      'token is [REDACTED]glucose:',
+    );
   });
 }

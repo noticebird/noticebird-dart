@@ -4,24 +4,28 @@ import 'package:noticebird/noticebird.dart';
 
 /// What [event], an event as the transport sent it, holds that the
 /// protocol's [PrivacyPatterns] match in a field the client redacts: each
-/// match, and each `extra` key that is a [PrivacyViolation] on its own.
-/// Empty for an event the client redacted as it should.
+/// match, and each `extra` key or breadcrumb detail name that is a
+/// [PrivacyViolation] on its own. Empty for an event the client redacted as
+/// it should.
 ///
-/// The client's own redaction contract: the fields it redacts — the
-/// message, the stack trace, the route template, tag values, the grouping
-/// key, the dependency's name and code, a breadcrumb's message, action and
-/// category and each of its details entries read as one text
-/// (`TypedBreadcrumb.detailEntryText`), native image names and frame
-/// symbols, a termination's namespace, and `extra` — hold no such match, and no
-/// `extra` key or breadcrumb detail name is a [PrivacyViolation] on its own. They are read together, a value a
-/// line, with `extra` encoded as JSON after them, so that no two values
-/// form a match either: a value ending in a credential word does not take
-/// the next one as its secret. The identity (`user`) is sent as the host
-/// set it, and not read.
+/// It reads an event the way the platform does on arrival:
+///
+/// - the message, the stack trace, the route template, tag values, the
+///   grouping key, the dependency's name and code, native image names, frame
+///   symbols and a termination's namespace together, a value a line, with
+///   `extra` encoded as JSON after them, so that no two values form a match
+///   either: a value ending in a credential word does not take the next one
+///   as its secret. A health value is looked for in each value alone, as
+///   the platform does (in the message and `extra`; here in all of them);
+/// - a breadcrumb per entry: its message, its action, its category, and each
+///   detail as one text ([TypedBreadcrumb.detailEntryText]).
+///
+/// The identity (`user`) and the diagnostics are sent as the host set them,
+/// and not read.
 List<String> privacyMatches(Map<String, dynamic> event) {
   final exception = event['exception'] as Map<String, dynamic>;
   final native = event['native'] as Map<String, dynamic>?;
-  final text = <Object?>[
+  final technical = <Object?>[
     exception['sanitizedMessage'],
     exception['stackTrace'],
     event['routeTemplate'],
@@ -31,7 +35,16 @@ List<String> privacyMatches(Map<String, dynamic> event) {
       dependency['name'],
       dependency['code'],
     ],
-    for (final crumb in event['breadcrumbs'] as List? ?? const []) ...[
+    if (native != null) ...[
+      for (final image in native['images'] as List? ?? const []) image['name'],
+      for (final frame in native['frames'] as List? ?? const [])
+        frame['symbol'],
+      (native['termination'] as Map?)?['namespace'],
+    ],
+  ].whereType<String>().toList();
+  final breadcrumbs = event['breadcrumbs'] as List? ?? const [];
+  final entries = <Object?>[
+    for (final crumb in breadcrumbs) ...[
       crumb['message'],
       crumb['action'],
       crumb['category'],
@@ -39,27 +52,34 @@ List<String> privacyMatches(Map<String, dynamic> event) {
           in (crumb['details'] as Map? ?? const {}).entries)
         TypedBreadcrumb.detailEntryText(key as String, value as Object),
     ],
-    if (native != null) ...[
-      for (final image in native['images'] as List? ?? const []) image['name'],
-      for (final frame in native['frames'] as List? ?? const [])
-        frame['symbol'],
-      (native['termination'] as Map?)?['namespace'],
-    ],
-  ].whereType<String>().join('\n');
-  final scanned = '$text\n${jsonEncode(event['extra'] ?? const {})}';
+  ].whereType<String>();
+  final extra = event['extra'];
   return [
     for (final source in PrivacyPatterns.all)
-      for (final match in RegExp(
-        source,
-        caseSensitive: false,
-      ).allMatches(scanned))
-        match[0]!,
-    ..._forbiddenKeys(event['extra']),
-    for (final crumb in event['breadcrumbs'] as List? ?? const [])
+      if (source != PrivacyPatterns.healthValue)
+        ..._matches(source, '${technical.join('\n')}\n${jsonEncode(extra)}'),
+    for (final value in technical.followedBy(_strings(extra)))
+      ..._matches(PrivacyPatterns.healthValue, value),
+    for (final entry in entries)
+      for (final source in PrivacyPatterns.all) ..._matches(source, entry),
+    ..._forbiddenKeys(extra),
+    for (final crumb in breadcrumbs)
       for (final name in (crumb['details'] as Map? ?? const {}).keys)
         if (PrivacyPatterns.extraKeyViolation(name as String) != null) name,
   ];
 }
+
+Iterable<String> _matches(String source, String text) => RegExp(
+  source,
+  caseSensitive: false,
+).allMatches(text).map((match) => match[0]!);
+
+Iterable<String> _strings(Object? value) => switch (value) {
+  String() => [value],
+  List() => value.expand(_strings),
+  Map() => value.values.expand(_strings),
+  _ => const [],
+};
 
 Iterable<String> _forbiddenKeys(Object? value) sync* {
   switch (value) {

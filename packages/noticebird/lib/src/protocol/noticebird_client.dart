@@ -1374,24 +1374,35 @@ final class NoticebirdClient {
 
   static final Object _dropExtraValue = Object();
 
+  /// [source] by the rules of [CrashEvent.extra], its strings redacted and
+  /// shortened. Once the strings that stay take more than a whole event may,
+  /// the event cannot go, so the rest is left out unread.
   static Map<String, Object?> _sanitizeExtra(Map<String, Object?> source) {
+    final room = _ExtraRoom(CrashEvent.maxEncodedBytes);
     final result = <String, Object?>{};
     for (final entry in source.entries.take(CrashEvent.maxExtraEntries)) {
-      if (_isForbiddenExtraKey(entry.key) || !_isSafeExtraKey(entry.key)) {
+      if (!_isSafeExtraKey(entry.key) || _isForbiddenExtraKey(entry.key)) {
         continue;
       }
-      final value = _sanitizeExtraValue(entry.value, depth: 0);
+      final value = _sanitizeExtraValue(entry.value, room, depth: 0);
       if (!identical(value, _dropExtraValue)) result[entry.key] = value;
     }
     return Map.unmodifiable(result);
   }
 
-  static Object? _sanitizeExtraValue(Object? value, {required int depth}) {
+  static Object? _sanitizeExtraValue(
+    Object? value,
+    _ExtraRoom room, {
+    required int depth,
+  }) {
     if (value is String) {
-      return sanitizeCrashText(
+      if (room.left < 0) return _dropExtraValue;
+      final sanitized = sanitizeCrashText(
         value,
         maxLength: CrashEvent.maxExtraStringLength,
       );
+      room.left -= sanitized.length;
+      return sanitized;
     }
     if (value == null || value is bool) return value;
     if (value is num) return value.isFinite ? value : _dropExtraValue;
@@ -1399,7 +1410,7 @@ final class NoticebirdClient {
       if (depth >= CrashEvent.maxExtraDepth) return _dropExtraValue;
       final result = <Object?>[];
       for (final item in value.take(CrashEvent.maxExtraEntries)) {
-        final sanitized = _sanitizeExtraValue(item, depth: depth + 1);
+        final sanitized = _sanitizeExtraValue(item, room, depth: depth + 1);
         if (!identical(sanitized, _dropExtraValue)) result.add(sanitized);
       }
       return List.unmodifiable(result);
@@ -1409,8 +1420,12 @@ final class NoticebirdClient {
       final result = <String, Object?>{};
       for (final entry in value.entries.take(CrashEvent.maxExtraEntries)) {
         final key = entry.key.toString();
-        if (_isForbiddenExtraKey(key) || !_isSafeExtraKey(key)) continue;
-        final sanitized = _sanitizeExtraValue(entry.value, depth: depth + 1);
+        if (!_isSafeExtraKey(key) || _isForbiddenExtraKey(key)) continue;
+        final sanitized = _sanitizeExtraValue(
+          entry.value,
+          room,
+          depth: depth + 1,
+        );
         if (!identical(sanitized, _dropExtraValue)) result[key] = sanitized;
       }
       return Map.unmodifiable(result);
@@ -1450,10 +1465,16 @@ final class NoticebirdClient {
   ///   the Dart source.
   ///
   /// Any other frame — the SDK's, the engine's, another script's — is left
-  /// out; a trace with none of these is sent as `<no-app-frames>`.
+  /// out, and so is a line over [_maxFrameLength]; a trace with none of these
+  /// is sent as `<no-app-frames>`. Only the first [_maxStackRead] characters
+  /// are read, and no line they end in.
   static String _sanitizeStack(String source) {
+    final end = source.length <= _maxStackRead
+        ? source.length
+        : max(0, source.lastIndexOf('\n', _maxStackRead));
     final frames = <String>[];
-    for (final line in source.split('\n')) {
+    for (final line in source.substring(0, end).split('\n')) {
+      if (line.length > _maxFrameLength) continue;
       final frame = _parseFrame(line.trim(), '${frames.length}');
       if (frame == null) continue;
       if (_renderFrame(frame) case final rendered?) frames.add(rendered);
@@ -1461,6 +1482,12 @@ final class NoticebirdClient {
     }
     return frames.join('\n');
   }
+
+  /// Room for some thousands of frames, of which 50 are kept.
+  static const _maxStackRead = 256 * 1024;
+
+  /// Longer than any frame an app writes.
+  static const _maxFrameLength = 1000;
 
   /// [line] as an app frame, numbered [next] unless it carries its own
   /// number (a VM frame), or null when it is none of the shapes
@@ -1638,4 +1665,11 @@ final class _LiveBreadcrumbSync implements Exception {
 
   @override
   String toString() => 'Live breadcrumb sync';
+}
+
+/// How many characters the strings of an event's `extra` may still take.
+final class _ExtraRoom {
+  _ExtraRoom(this.left);
+
+  int left;
 }

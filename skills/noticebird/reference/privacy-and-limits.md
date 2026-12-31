@@ -83,15 +83,35 @@ Prose about a credential stays, the credential goes:
 | `the token has expired`, `invalid token for user` | as written |
 | `token abc123`, `the password hunter`, `password is hunter` | `token [REDACTED]`, `the password [REDACTED]`, `password is [REDACTED]` |
 | `password for bob is hunter2` | `password for bob is [REDACTED]` |
+| `password set to "hunter two"` | `password set to [REDACTED]` |
 | `token: abc`, `Bearer abc`, `Authorization: Basic abc` | `[REDACTED]`, the word included |
 | `op:deleteDeviceToken` (a credential word ends the text) | `op:deleteDeviceToken.` |
 
 Right after a credential word, or a word that leads to its value (`is`, `value`, `Basic`),
 only a word of a closed list of plain words (English, and some Dutch) stays, so a word the
 list does not know goes there even when it is prose. Further on in the clause a word goes
-when it looks like a value: letters and digits mixed, or in quotes or not plainly written after
-`is` or `was`. An all-letter password further on (`password for bob is hunter`) passes. The
-full stop keeps the next value of the event from reading as the credential.
+when it looks like a value: six or more characters that mix letters and digits, the padding
+of Base64 (`==`), words in quotes unless each is on the list, or, after `is` or `was`,
+anything not plainly written. Kept there are a source location, a URL, a time of day, a
+32-bit error code (`0x80090030`), an Apple device model (`iPhone15,2`) and names such as
+`HTTP/1.1` and `OAuth2Exception`. The login of a URL goes: `https://[REDACTED]@host`.
+
+What this lets through:
+
+- a password that is itself a word of the list (`password is expired`);
+- an all-letter password further on in the clause (`password for bob is hunter`);
+- a credential under a word that is not one of the six above (`passwd`, `cookie`,
+  `private_key`), unless it has a form of its own.
+
+A text that ends in a credential word gets a full stop after it, which keeps the next value
+of the event from reading as the credential. So a route or a tag that ends in one carries it
+too: the route `/settings/password` is sent as `/settings/password.`.
+
+Redaction reads the start of a long text only: twice the field's maximum plus 1000
+characters (2024 for a message, 1200 for a tag). Where redacting made that start so short
+that its end shows, `[REDACTED]` stands for all that came after, and for a word or number
+the end fell in. A text that is one unbroken run past that length, such as Base64, is sent
+as `[REDACTED]`.
 
 The patterns are built from the protocol's `PrivacyPatterns`. A breadcrumb `action` or
 `category` that matches one is left out of its step, and counted. The platform checks a
@@ -130,7 +150,8 @@ pass — pass a safe value instead.
   `<anonymous>` joined by dots is written `<anonymous>`.
 
 A frame the redaction patterns still match (a name holding an e-mail address, a file
-named like a phone number) is left out. Every other frame — the SDK's, the engine's,
+named like a phone number) is left out, and so is a line over 1000 characters. Of a trace
+only the first 256 KiB are read. Every other frame — the SDK's, the engine's,
 `canvaskit.js`, `flutter.js`, a browser extension's, another origin's library — is left
 out too. The client cuts the message and the stack trace to the protocol's lengths.
 

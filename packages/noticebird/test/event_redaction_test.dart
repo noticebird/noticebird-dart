@@ -315,6 +315,63 @@ void main() {
     expect(privacyMatches(event), isEmpty);
     expect(event['extra'], {'phase': 'load'});
   });
+
+  test('of a very long text in any field only the start is read, and no '
+      'credential shows', () async {
+    final long = '${'word ' * 60}token abc123 ${'QWxhZGRpbjpvcGVu' * 60000}';
+    final result = await (client()..addBreadcrumb(long, action: 'list.load'))
+        .captureException(
+          StateError(long),
+          StackTrace.fromString(
+            '#0      List.load (package:app/list.dart:42:7)\n$long',
+          ),
+          extra: {'phase': long},
+          groupingKey: ['list', long],
+        );
+
+    expect(result.outcome, CaptureOutcome.sent);
+    final event = transport.events.single;
+    expect(privacyMatches(event), isEmpty);
+    expect(jsonEncode(event), isNot(contains('abc123')));
+    expect(jsonEncode(event), isNot(contains('QWxhZG')));
+    expect(event['extra'], {'phase': '${'word ' * 60}token [REDACTED]'});
+  });
+
+  test('a stack trace is read as far as its app frames can matter: a line no '
+      'frame can be is skipped, and the end of a very long one', () async {
+    const frame = 'List.load (package:app/list.dart:42:7)';
+    await client().captureException(
+      StateError('boom'),
+      StackTrace.fromString(
+        '#0      $frame\n'
+        '#1      ${'a' * 100000} (package:app/list.dart:43:7)\n'
+        '#2      $frame\n'
+        '${'#3      run (dart:async/zone.dart:1:1)\n' * 10000}'
+        '#4      $frame',
+      ),
+    );
+
+    expect(
+      transport.events.single['exception']['stackTrace'],
+      '#0 $frame\n#2 $frame',
+    );
+  });
+
+  test(
+    'an event whose extra takes more than a whole event may is dropped',
+    () async {
+      final result = await client().captureException(
+        StateError('boom'),
+        StackTrace.empty,
+        extra: {
+          for (var i = 0; i < 20; i++) 'list$i': List.filled(20, 'word ' * 200),
+        },
+      );
+
+      expect(result.outcome, CaptureOutcome.dropped);
+      expect(transport.events, isEmpty);
+    },
+  );
 }
 
 final class _RecordingTransport implements CrashTransport {
