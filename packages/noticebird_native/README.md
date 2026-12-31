@@ -41,6 +41,11 @@ absolute addresses, registers, other threads, log buffers, paths or identity —
 and kept in app-private storage excluded from backups. Debug builds are
 excluded unless `includeDebugBuilds: true`.
 
+`nativeCrashDiagnostics: true` on the start sends the app's own diagnostics
+groups (`feedbackContextDiagnostics`), as the run last had them, with each
+report. Off by default, never under `regulatedStrict`; the groups are written to
+the same storage, at most twice a second and 4 KiB.
+
 Declare **Crash Data** in the App Store privacy details and **Crash logs** in
 Google Play's Data safety form. The iOS plugin ships a privacy manifest and
 uses no required-reason API. It supports Swift Package Manager and CocoaPods.

@@ -4,8 +4,8 @@ import 'package:crypto/crypto.dart';
 import 'package:noticebird_protocol/feedback.dart';
 import 'package:noticebird_protocol/noticebird_protocol.dart';
 
+import '../protocol/diagnostics_sanitizer.dart';
 import '../protocol/text_sanitizer.dart';
-import 'feedback_diagnostics_sanitizer.dart';
 
 /// A value the host passed that the report refuses, at [path].
 final class FeedbackInputException implements Exception {
@@ -150,6 +150,7 @@ final class FeedbackDraft {
           'moment_taken_at': ?momentTakenAt?.toUtc(),
         },
         droppedBefore: trailDropped + given - trail.length,
+        maxBytes: FeedbackReport.maxDiagnosticsBytes,
         dropped: told,
       ),
       attachments: [?reference],

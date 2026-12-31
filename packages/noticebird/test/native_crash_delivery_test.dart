@@ -3,6 +3,7 @@ import 'dart:convert';
 
 import 'package:http/http.dart' as http;
 import 'package:http/testing.dart';
+import 'package:noticebird/feedback.dart';
 import 'package:noticebird/noticebird.dart';
 import 'package:noticebird/src/protocol/native_crash_event.dart';
 import 'package:fake_async/fake_async.dart';
@@ -110,11 +111,13 @@ CrashEvent? _build(
   NativeCrashRecord record,
   List<NativeRecordedRun> runs, {
   required CrashPrivacyProfile privacyProfile,
+  bool withDiagnostics = false,
 }) {
   final event = buildNativeCrashEvent(
     record,
     runs,
     privacyProfile: privacyProfile,
+    withDiagnostics: withDiagnostics,
   );
   event?.toCanonicalJson();
   return event;
@@ -128,6 +131,7 @@ List<NativeRecordedRun> _ledger({
   String uiRoute = '/lists/:listId',
   List<TypedBreadcrumb>? uiTrail,
   BreadcrumbDrops uiDrops = const BreadcrumbDrops(),
+  Map<String, Map<String, Object?>> uiDiagnostics = const {},
   DateTime? headlessUpdatedAt,
   DateTime? uiUpdatedAt,
 }) => [
@@ -159,6 +163,7 @@ List<NativeRecordedRun> _ledger({
                   uiTrail ??
                   [_crumb('route.push'), _crumb('list.open', minute: 1)],
               breadcrumbDrops: uiDrops,
+              diagnostics: uiDiagnostics,
               updatedAt: uiUpdatedAt,
             ),
           ]
@@ -282,6 +287,8 @@ void main() {
     Duration deduplicationWindow = const Duration(minutes: 1),
     int maxPendingEvents = 10,
     CrashTransport? via,
+    bool nativeCrashDiagnostics = false,
+    Map<String, Map<String, Object?>> Function()? contextDiagnostics,
   }) => NoticebirdClient(
     config: NoticebirdConfig(
       privacyProfile: profile,
@@ -289,6 +296,8 @@ void main() {
       platform: _platform,
       sessionIdFactory: () => 'current_session_000001',
       nativeCrashes: collector,
+      nativeCrashDiagnostics: nativeCrashDiagnostics,
+      feedback: FeedbackConfig(contextDiagnostics: contextDiagnostics),
       shouldCapture: shouldCapture,
       deduplicationWindow: deduplicationWindow,
       maxPendingEvents: maxPendingEvents,
@@ -516,6 +525,153 @@ void main() {
       event.breadcrumbDrops,
       const BreadcrumbDrops(detailsDropped: 3, stepsDropped: 3),
     );
+  });
+
+  group('the app\'s diagnostics of the crashed run', () {
+    const stored = <String, Map<String, Object?>>{
+      'sync': {
+        'pending': 3,
+        'online': false,
+        'last_at': '2026-09-25T08:00:00.000Z',
+        'job': '7d3f1c2a-9b4e-4f6a-8c1d-2e3f4a5b6c7d',
+        'state': 'retrying',
+      },
+    };
+    Map<String, Object?>? sentWith(
+      Map<String, Map<String, Object?>> groups, {
+      bool withDiagnostics = true,
+      CrashPrivacyProfile profile = CrashPrivacyProfile.privacyDefault,
+    }) =>
+        _build(
+              _record(),
+              _ledger(uiDiagnostics: groups),
+              privacyProfile: profile,
+              withDiagnostics: withDiagnostics,
+            )!.toJson()['diagnostics']
+            as Map<String, Object?>?;
+
+    test('reach the event with the setting, and only then', () {
+      expect(sentWith(stored), stored);
+      expect(sentWith(stored, withDiagnostics: false), isNull);
+      expect(sentWith(const {}), isNull);
+    });
+
+    test('are never sent under regulatedStrict', () {
+      expect(
+        sentWith(stored, profile: CrashPrivacyProfile.regulatedStrict),
+        isNull,
+      );
+    });
+
+    test('lose what the protocol refuses, counted with what the run left '
+        'out', () {
+      expect(
+        sentWith({
+          'sync': {'pending': 3, 'note': 'free text', 'list': <Object?>[]},
+          'Not a key': {'a': 1},
+          'noticebird': {'dropped_values': 2},
+        }),
+        {
+          'sync': {'pending': 3},
+          'noticebird': {'dropped_values': 5},
+        },
+      );
+      expect(
+        sentWith({
+          'sync': {'pending': 3},
+          'noticebird': {'dropped_values': 'many'},
+        }),
+        {
+          'sync': {'pending': 3},
+        },
+      );
+    });
+
+    test('over 4 KiB lose the last groups, never the report', () {
+      final sent = sentWith({
+        for (var group = 0; group < 4; group++)
+          'g$group': {for (var i = 0; i < 32; i++) 'k$i': 'v' * 40},
+      })!;
+      expect(sent.keys, ['g0', 'g1', 'noticebird']);
+      expect(sent['noticebird'], {'dropped_values': 64});
+    });
+
+    test('of a run that only lends its metadata stay out', () {
+      final event = _build(
+        _record(),
+        [
+          ..._ledger(crashedRunHasEngines: false),
+          NativeRecordedRun(
+            runId: 'run-older',
+            startedAt: _t0.subtract(const Duration(days: 1)),
+            appVersion: '1.3.0',
+            appBuild: '130',
+            engines: const [
+              NativeEngineRecord(
+                sessionId: 'older_session_0000001',
+                app: _crashedApp,
+                platform: _crashedPlatform,
+                diagnostics: stored,
+              ),
+            ],
+          ),
+        ],
+        privacyProfile: CrashPrivacyProfile.privacyDefault,
+        withDiagnostics: true,
+      )!;
+      expect(event.app, same(_crashedApp));
+      expect(event.diagnostics, isNull);
+    });
+
+    test('fit beside the largest report there is', () {
+      // Every other part at its limit, in the characters that take the most
+      // bytes: an event too large would not be delivered at all.
+      final event = _build(
+        _record(
+          terminationCode: '0x${'f' * 16}',
+          exceptionClass: 'E' * CrashException.maxTypeLength,
+          exceptionMessage: '€' * CrashException.maxMessageLength,
+          images: [
+            for (var i = 0; i < NativeCrashInfo.maxImages; i++)
+              NativeImage(
+                name: 'n' * NativeImage.maxNameLength,
+                inApp: false,
+                debugId: 'abcdefab' * 5,
+                arch: NativeArch.arm64e,
+              ),
+          ],
+          frames: [
+            for (var i = 0; i < NativeCrashInfo.maxFrames; i++)
+              NativeFrame.inImage(
+                i % NativeCrashInfo.maxImages,
+                NativeFrame.maxOffset,
+                symbol: 's' * NativeFrame.maxSymbolLength,
+              ),
+          ],
+        ),
+        _ledger(
+          uiRoute: '/${'€' * (CrashEvent.maxRouteTemplateLength - 1)}',
+          uiTrail: [
+            for (var i = 0; i < CrashEvent.maxBreadcrumbs; i++)
+              _crumb('a' * 100, message: 'm' * 200),
+          ],
+          uiDiagnostics: {
+            for (var group = 0; group < 4; group++)
+              'g$group': {for (var i = 0; i < 32; i++) 'k$i': 'v' * 40},
+          },
+        ),
+        privacyProfile: CrashPrivacyProfile.privacyDefault,
+        withDiagnostics: true,
+      )!;
+      expect(event.nativeCrash!.frames, hasLength(NativeCrashInfo.maxFrames));
+      expect(event.diagnostics, contains('g1'));
+      expect(
+        utf8.encode(event.toCanonicalJson()).length,
+        // The app and the platform are short here: room for both at their
+        // limits.
+        lessThan(CrashEvent.maxEncodedBytes - 4096),
+      );
+    });
   });
 
   test('a breadcrumb the protocol refuses is left out alone, not the '
@@ -1559,6 +1715,134 @@ void main() {
         'route.push',
         'route.pop',
       ]);
+    });
+
+    test('without nativeCrashDiagnostics, or under regulatedStrict, the app is '
+        'not asked for its groups', () async {
+      for (final (setting, profile) in [
+        (false, CrashPrivacyProfile.privacyDefault),
+        (true, CrashPrivacyProfile.regulatedStrict),
+      ]) {
+        var asked = 0;
+        final collector = _FakeCollector();
+        client(
+          collector,
+          profile: profile,
+          nativeCrashDiagnostics: setting,
+          contextDiagnostics: () {
+            asked++;
+            return {
+              'sync': {'pending': 1},
+            };
+          },
+        ).addBreadcrumb('Opened page');
+        await Future<void>.delayed(Duration.zero);
+
+        expect(asked, 0);
+        expect(collector.updates, isNotEmpty);
+        expect(
+          collector.updates.every((state) => state.diagnostics.isEmpty),
+          isTrue,
+        );
+      }
+    });
+
+    test('the run state holds the groups as they are now, sanitised as a '
+        'feedback report\'s within 4 KiB', () {
+      final collector = _FakeCollector();
+      var groups = <String, Map<String, Object?>>{
+        'sync': {
+          'pending': 3,
+          'state': CaptureOutcome.queued,
+          'at': DateTime.utc(2026, 9, 25, 8),
+          'note': 'a note in words',
+        },
+        'noticebird': {'mine': 1},
+      };
+      final reporter = client(
+        collector,
+        nativeCrashDiagnostics: true,
+        contextDiagnostics: () => groups,
+      )..addBreadcrumb('One');
+      expect(collector.updates.last.diagnostics, {
+        'sync': {
+          'pending': 3,
+          'state': 'queued',
+          'at': '2026-09-25T08:00:00.000Z',
+        },
+        'noticebird': {'dropped_values': 2},
+      });
+
+      groups = {
+        for (var group = 0; group < 4; group++)
+          'g$group': {for (var i = 0; i < 32; i++) 'k$i': 'v' * 40},
+      };
+      reporter.addBreadcrumb('Two');
+      final large = collector.updates.last.diagnostics;
+      expect(large.keys, ['g0', 'g1', 'noticebird']);
+      expect(
+        utf8.encode(jsonEncode(large)).length,
+        lessThanOrEqualTo(CrashEvent.maxDiagnosticsBytes),
+      );
+    });
+
+    test('groups that throw cost only themselves', () {
+      final collector = _FakeCollector();
+      var fails = false;
+      final reporter = client(
+        collector,
+        nativeCrashDiagnostics: true,
+        contextDiagnostics: () => fails
+            ? throw StateError('observer gone')
+            : {
+                'sync': {'pending': 1},
+              },
+      )..addBreadcrumb('One');
+      expect(collector.updates.last.diagnostics, isNotEmpty);
+
+      fails = true;
+      reporter.addBreadcrumb('Two');
+      expect(collector.updates.last.diagnostics, isEmpty);
+      expect(collector.updates.last.breadcrumbs.last.message, 'Two');
+    });
+
+    test('groups that record a step themselves are asked once, and the step is '
+        'in the same state', () {
+      final collector = _FakeCollector();
+      var asked = 0;
+      late final NoticebirdClient reporter;
+      reporter = client(
+        collector,
+        nativeCrashDiagnostics: true,
+        contextDiagnostics: () {
+          asked++;
+          reporter.addBreadcrumb('Asked $asked');
+          return {
+            'sync': {'pending': asked},
+          };
+        },
+      );
+      reporter.addBreadcrumb('One');
+      expect(asked, 1);
+      expect(collector.updates.last.breadcrumbs.map((step) => step.message), [
+        'One',
+        'Asked 1',
+      ]);
+      expect(collector.updates.last.diagnostics, {
+        'sync': {'pending': 1},
+      });
+
+      // A feedback moment asks too: the run state its step writes keeps the
+      // groups the run last had.
+      final moment = reporter.feedbackMoment();
+      expect(asked, 2);
+      expect(moment.contextDiagnostics, {
+        'sync': {'pending': 2},
+      });
+      expect(collector.updates.last.breadcrumbs.last.message, 'Asked 2');
+      expect(collector.updates.last.diagnostics, {
+        'sync': {'pending': 1},
+      });
     });
 
     test('regulatedStrict hands over no trail', () async {

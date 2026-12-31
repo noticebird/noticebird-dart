@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'package:noticebird_protocol/noticebird_protocol.dart';
 import 'package:crypto/crypto.dart';
 
+import 'diagnostics_sanitizer.dart';
 import 'noticebird_config.dart';
 import 'native_crash_collector.dart';
 import 'text_sanitizer.dart';
@@ -16,7 +17,10 @@ import 'text_sanitizer.dart';
 /// The event carries the app, platform, session, route, trail and last sign of
 /// life of the run the report is of, never another's, and never identity or
 /// `extra`. That is the current run only for a report of what it lived through:
-/// then the event has no last sign of life. Under [CrashPrivacyProfile.regulatedStrict] it carries no trail
+/// then the event has no last sign of life. With [withDiagnostics]
+/// ([NoticebirdConfig.nativeCrashDiagnostics]) it carries the app's diagnostics
+/// of that run too, by the rules again ([restoreDiagnostics]). Under
+/// [CrashPrivacyProfile.regulatedStrict] it carries no trail and no diagnostics
 /// and the message is the exception type. What the report says of how the run
 /// ended (`lastAliveAt`, `termination`, `mainThreadHang`) is left out when the
 /// protocol refuses it, and never costs the event. The rest is not checked here: the client
@@ -26,6 +30,7 @@ CrashEvent? buildNativeCrashEvent(
   NativeCrashRecord record,
   List<NativeRecordedRun> runs, {
   required CrashPrivacyProfile privacyProfile,
+  required bool withDiagnostics,
 }) {
   final context = _attribute(record, runs);
   if (context == null) return null;
@@ -54,6 +59,12 @@ CrashEvent? buildNativeCrashEvent(
   final drops = strict || !context.withTrail
       ? trail.drops
       : trail.drops + engine.breadcrumbDrops;
+  final diagnostics = strict || !withDiagnostics || !context.withTrail
+      ? const <String, Map<String, DiagnosticValue>>{}
+      : restoreDiagnostics(
+          engine.diagnostics,
+          maxBytes: CrashEvent.maxDiagnosticsBytes,
+        );
   return CrashEvent(
     eventId: nativeCrashEventId(record.recordId),
     occurredAt: context.occurredAt,
@@ -73,6 +84,7 @@ CrashEvent? buildNativeCrashEvent(
     tags: {if (foreground != null) AllowedTag.foreground: foreground},
     breadcrumbs: trail.steps,
     breadcrumbDrops: drops.isEmpty ? null : drops,
+    diagnostics: diagnostics.isEmpty ? null : diagnostics,
     nativeCrash: NativeCrashInfo(
       kind: kind,
       source: source,
@@ -289,7 +301,7 @@ final class _Context {
   final DateTime? lastAliveAt;
 
   /// False when [engine] only lends its metadata to a run in which no Dart
-  /// ran: its route and trail belong to another run.
+  /// ran: its route, trail and diagnostics belong to another run.
   final bool withTrail;
 }
 

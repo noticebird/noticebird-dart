@@ -148,6 +148,7 @@ for (final failure in noticebird.platformReadFailures) {
 | `breadcrumbBuffer` | 100 | The breadcrumbs kept in memory (50–200): the trail of a feedback report. |
 | `beforeBreadcrumb` | none | The app's own look at every breadcrumb: change it, or `null` to leave it out; §4. |
 | `nativeCrashes` | none (off) | `NativeCrashCapture()` from `noticebird_native`; §11. |
+| `nativeCrashDiagnostics` | `false` | Sends the groups of `feedbackContextDiagnostics` with a native crash too; §11. |
 | `onFeedbackSettled`, `feedbackContextDiagnostics` | none | §6. |
 | `crashStore`, `feedbackStore` | in the support directory | The host's own stores; §8. |
 | `installErrorHandlers` | `true` | §3. |
@@ -585,6 +586,10 @@ never refused:
   of a context group's name is left out; a key or value the report does not
   take, and a group or value past the limits, is left out.
 
+`feedbackContextDiagnostics` is asked when the moment is taken. With
+`nativeCrashDiagnostics: true` a native crash carries its groups too, and it is
+asked more often (§11).
+
 The report then says what was left out in a diagnostics group of the
 client's own, `noticebird` (`dropped_values`, `screenshot_dropped`, and
 `moment_taken_at` for a moment passed in and taken before the capture); a
@@ -727,8 +732,8 @@ never its host or path.
   sent, and no breadcrumb detail that is a string. The platform, by the
   project's own profile, refuses an event whose breadcrumb message still
   holds a match, and leaves such a step out of a feedback report. It also refuses an unencrypted store (§8), sends no user, user
-  context or locale with a feedback report (§6), and keeps no trail for a
-  native crash (§11).
+  context or locale with a feedback report (§6), and keeps no trail and no
+  diagnostics for a native crash (§11).
 - `custom` supports project-specific privacy policies, but still never permits
   medical data or secrets. Use `CrashPiiConfig` to filter or disable explicitly
   supplied identity fields on the client.
@@ -906,6 +911,7 @@ reported either way, then without `mainThreadHang`.
   thread's frames as image offsets with each image's file name, debug id,
   architecture and in-app flag. No absolute addresses, registers, other
   threads, log buffers, full paths or identity — ever. No `user` or `extra`.
+- `diagnostics`, only with `nativeCrashDiagnostics: true` (below).
 - A deterministic event id derived from the report, so a resend is a replay for
   Noticebird: one crash, one event. Native reports bypass the deduplication
   window, are capped at 10 per launch, and `shouldCapture` is asked with the
@@ -913,16 +919,65 @@ reported either way, then without `mainThreadHang`.
 
 On the device the collector keeps an inbox (≤ 20 reports, hangs and disk writes
 the first to go, ≤ 30 days, deleted once delivered) and a run ledger (≤ 5 runs, ≤ 16 KB per engine), both in
-app-private storage excluded from backups; under `regulatedStrict` no trail is
-persisted. When the host stops starting native capture (the argument is
+app-private storage excluded from backups; under `regulatedStrict` no trail and
+no diagnostics are persisted. When the host stops starting native capture (the argument is
 removed), the native side purges both after three launches without it.
+
+### The app's own state with a crash
+
+The groups an app gives for a feedback report (`feedbackContextDiagnostics`,
+§6) say what the app was doing: a sync queue, the state of a connection. One
+setting sends the same groups with a native crash:
+
+```dart
+await NoticebirdFlutter.start(
+  // …
+  nativeCrashes: NativeCrashCapture(),
+  nativeCrashDiagnostics: true, // off by default
+  feedbackContextDiagnostics: () => {
+    'sync': {'pending': queue.length, 'online': network.isOnline},
+  },
+);
+```
+
+- **What leaves the device**: every value in those groups that is a boolean, a
+  finite number, an enum's name, a timestamp, a UUID or a token of at most 64
+  characters without spaces, with the names of the groups and keys. It goes
+  without anyone pressing send, with every native report: a hang and a disk write
+  as well as a crash. The SDK checks the shape of a value, not its meaning: an
+  account number or a surname is a token too. Put nothing in the groups that must
+  not be sent.
+- **Which moment**: the groups are written down with the run's route and trail,
+  so they are as the app gave them at its last step, change of route or change
+  between foreground and background, up to 500 ms before the end. A change of
+  state without one of these is not seen.
+- **The callback is asked** each time the run is written down: at most twice a
+  second while steps come in, and at a change between foreground and background.
+  It runs on the main thread: answer what is at hand. The first time is right
+  after the start, when the app's services may not exist yet: leave their groups
+  out then, and never create a service in it. One that throws costs the groups of
+  that moment, nothing else.
+- **At most 4 KiB**, a quarter of a feedback report's room: the last groups go
+  first, so give the ones that matter for a crash first. The group `noticebird`
+  counts what was left out (`dropped_values`), as in a report.
+- **Never under `regulatedStrict`**: the callback is not asked for it and nothing
+  is stored or sent. A project whose own profile is `regulatedStrict` refuses an
+  event with diagnostics, so give the start that profile too.
+- **Turning it off** also holds for the runs before: what an earlier run stored
+  is not sent, and is deleted with that run. Only an event that was already made
+  and is waiting to be sent goes as it is.
+
+A crash whose run is not known, or in which no Dart ran, has none. A client you
+build yourself takes `NoticebirdConfig.nativeCrashDiagnostics` and
+`FeedbackConfig.contextDiagnostics`.
 
 ### What you must declare
 
 The reports are personal data (Apple DTS confirms MetricKit is not gated by the
 "Share With App Developers" setting): declare **Crash Data** in the App Store
 privacy details (not linked to identity, not used for tracking, app
-functionality) and **Crash logs** in Google Play's Data safety form. The
+functionality) and **Crash logs** in Google Play's Data safety form. With
+`nativeCrashDiagnostics`, what your groups hold is part of it. The
 plugin ships a privacy manifest declaring crash data collection and uses no
 required-reason API.
 
@@ -993,4 +1048,5 @@ knobs:
 | `deduplicationWindow` | 1 minute | A repeat inside the window (the same grouping key, or the same type and top app frames, line numbers aside) is `deduplicated`. |
 | `sessionIdFactory` | `NoticebirdConfig.processSessionId` | One id per app run; pass your own only when a session means something else. |
 | `locale` | none | The app's locale for each feedback report. |
+| `nativeCrashDiagnostics` | `false` | Sends the groups of the feedback config's `contextDiagnostics` with a native crash too; §11. |
 | `feedback` | none (off) | `FeedbackConfig` from `package:noticebird/feedback.dart`: transport, `offlineStore`, `onSettled`, `contextDiagnostics`. |

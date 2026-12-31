@@ -404,6 +404,36 @@ void main() {
     expect((report['diagnostics']! as Map)['sync'], {'pending': 2});
   });
 
+  test('the feedback context goes with a native crash with '
+      'nativeCrashDiagnostics only', () async {
+    Future<Map<String, Object?>> handedOver({bool? setting}) async {
+      final collector = _Collector();
+      Map<String, Map<String, Object?>> context() => {
+        'sync': {'pending': 2},
+      };
+      started = setting == null
+          ? await NoticebirdFlutter.start(
+              appName: 'example_app',
+              nativeCrashes: collector,
+              feedbackContextDiagnostics: context,
+            )
+          : await NoticebirdFlutter.start(
+              appName: 'example_app',
+              nativeCrashes: collector,
+              nativeCrashDiagnostics: setting,
+              feedbackContextDiagnostics: context,
+            );
+      Noticebird.addBreadcrumb('List opened');
+      started!.close();
+      return collector.state!().diagnostics;
+    }
+
+    expect(await handedOver(), isEmpty);
+    expect(await handedOver(setting: true), {
+      'sync': {'pending': 2},
+    });
+  });
+
   test('memory pressure reaches the trail an event carries, and stops at '
       'close', () async {
     final noticebird = await start();
@@ -495,12 +525,13 @@ abstract final class WidgetsBindingLocale {
 
 final class _Collector implements NativeCrashCollector {
   int claims = 0;
+  NativeRunState Function()? state;
 
   @override
   Future<void> start(NativeRunInfo run) async {}
 
   @override
-  void update(NativeRunState Function() state) {}
+  void update(NativeRunState Function() state) => this.state = state;
 
   @override
   Stream<NativeCrashBatch> claimed({int max = 10}) {

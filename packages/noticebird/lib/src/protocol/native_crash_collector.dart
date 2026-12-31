@@ -62,12 +62,13 @@ final class NativeRunInfo {
 }
 
 /// What a native report of this run would carry of its context: the route
-/// template and the breadcrumb trail as they are now.
+/// template, the breadcrumb trail and the app's diagnostics as they are now.
 final class NativeRunState {
   const NativeRunState({
     this.routeTemplate,
     this.breadcrumbs = const [],
     this.breadcrumbDrops = const BreadcrumbDrops(),
+    this.diagnostics = const {},
   });
 
   final String? routeTemplate;
@@ -78,6 +79,12 @@ final class NativeRunState {
   /// What the client left out of [breadcrumbs] when it sanitized them: an
   /// event of this run carries it, with what the ledger left out after.
   final BreadcrumbDrops breadcrumbDrops;
+
+  /// The app's diagnostics groups as JSON values, to be kept as they are:
+  /// sanitised, and within [CrashEvent.maxDiagnosticsBytes]. Empty unless
+  /// [NoticebirdConfig.nativeCrashDiagnostics], and under
+  /// [CrashPrivacyProfile.regulatedStrict].
+  final Map<String, Map<String, Object>> diagnostics;
 }
 
 /// A report the operating system kept about an earlier run: bounded and
@@ -222,6 +229,7 @@ final class NativeEngineRecord {
     this.foreground,
     this.breadcrumbs = const [],
     this.breadcrumbDrops = const BreadcrumbDrops(),
+    this.diagnostics = const {},
     this.updatedAt,
   });
 
@@ -240,6 +248,10 @@ final class NativeEngineRecord {
   /// client left out when it sanitized them, the oldest steps the ledger
   /// left out to keep its size, and the steps that no longer read.
   final BreadcrumbDrops breadcrumbDrops;
+
+  /// The app's diagnostics groups as [NativeRunState.diagnostics] gave them;
+  /// the client checks them again before an event carries them.
+  final Map<String, Map<String, Object?>> diagnostics;
 
   /// When the collector last wrote this record, and so a moment the run
   /// lived; null when that is not known.

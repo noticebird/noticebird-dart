@@ -16,6 +16,7 @@ import '../feedback/feedback_sender.dart';
 import 'crash_exception_type.dart';
 import 'crash_http_transport.dart';
 import 'deduplication_key.dart';
+import 'diagnostics_sanitizer.dart';
 import 'host_mistakes.dart';
 import 'noticebird_config.dart';
 import 'native_crash_collector.dart';
@@ -334,22 +335,34 @@ final class NoticebirdClient {
     } catch (_) {
       takenAt = DateTime.now().toUtc();
     }
-    Map<String, Map<String, Object?>> context = const {};
-    try {
-      context = _snapshot(
-        _config.feedback?.contextDiagnostics?.call() ?? const {},
-      );
-    } catch (_) {
-      // A group that fails adds nothing; the report still goes.
-    }
     return FeedbackMoment(
       takenAt: takenAt,
       routeTemplate: routeTemplate ?? _routeTemplate,
-      contextDiagnostics: context,
+      contextDiagnostics: _contextDiagnostics(),
       // Copied, so a change to the host's map after the moment is not in it.
       diagnostics: _snapshot(diagnostics),
     );
   }
+
+  /// What [FeedbackConfig.contextDiagnostics] answers now. A callback that
+  /// throws adds nothing, and neither does one asked again by what it does
+  /// itself.
+  Map<String, Map<String, Object?>> _contextDiagnostics() {
+    if (_takingContext) return const {};
+    _takingContext = true;
+    try {
+      return _snapshot(
+        _config.feedback?.contextDiagnostics?.call() ?? const {},
+      );
+    } catch (_) {
+      // The app's own code: the report still goes, without its groups.
+      return const {};
+    } finally {
+      _takingContext = false;
+    }
+  }
+
+  bool _takingContext = false;
 
   /// [groups] as they are now: a change to them later is not in the copy.
   static Map<String, Map<String, Object?>> _snapshot(
@@ -1084,13 +1097,36 @@ final class NoticebirdClient {
   }
 
   NativeRunState _nativeRunState() {
+    // First, so a step the app's callback adds is in this trail.
+    final diagnostics = _nativeRunDiagnostics();
     final trail = _runTrail?.read(_sanitizedBreadcrumb);
     return NativeRunState(
       routeTemplate: _routeTemplate,
       breadcrumbs: trail?.steps ?? const [],
       breadcrumbDrops: trail?.drops ?? const BreadcrumbDrops(),
+      diagnostics: diagnostics,
     );
   }
+
+  /// The app's groups a native crash of this run would carry, asked anew;
+  /// none without [NoticebirdConfig.nativeCrashDiagnostics] and under
+  /// `regulatedStrict`. While the app's callback runs, the ones it answered
+  /// last: a step it adds itself may write the run state.
+  Map<String, Map<String, Object>> _nativeRunDiagnostics() {
+    if (!_config.nativeCrashDiagnostics ||
+        _config.privacyProfile == CrashPrivacyProfile.regulatedStrict ||
+        _takingContext) {
+      return _runDiagnostics;
+    }
+    return _runDiagnostics = DiagnosticGroups.toJson(
+      sanitizeDiagnostics(
+        context: _contextDiagnostics(),
+        maxBytes: CrashEvent.maxDiagnosticsBytes,
+      ),
+    );
+  }
+
+  Map<String, Map<String, Object>> _runDiagnostics = const {};
 
   Future<List<CaptureResult>> _deliverNativeBatch(
     NativeCrashCollector collector,
@@ -1131,6 +1167,7 @@ final class NoticebirdClient {
         record,
         runs,
         privacyProfile: _config.privacyProfile,
+        withDiagnostics: _config.nativeCrashDiagnostics,
       );
       if (event == null) return const CaptureResult(CaptureOutcome.dropped);
       // Checked here, once: a record that breaks the protocol throws, and is

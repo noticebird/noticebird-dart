@@ -41,5 +41,10 @@ final class FeedbackConfig {
   /// integration knows of its state, such as the open screens or a sync
   /// queue (`NoticebirdFlutter.start(feedbackContextDiagnostics:)`). Asked when the moment is taken; one
   /// that throws adds nothing. Its values are sanitised as the host's are.
+  ///
+  /// With `NoticebirdConfig.nativeCrashDiagnostics` a native crash carries
+  /// them too, and this is asked up to twice a second while the app records
+  /// steps, the first time right after the client is made: answer what is at
+  /// hand, without work, and never create a service in it.
   final Map<String, Map<String, Object?>> Function()? contextDiagnostics;
 }

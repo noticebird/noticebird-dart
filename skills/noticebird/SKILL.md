@@ -35,7 +35,7 @@ description: >
   BreadcrumbLevel, AllowedTag, setRouteTemplate, isRouteTemplate, setUser, setUserId,
   CrashPrivacyProfile, regulatedStrict, CrashHttpTransport, noticebird_pk_, crash_pk_,
   CrashOfflineStore, FileCrashOfflineStore, flush, close, noticebird_native,
-  NativeCrashCapture, nativeCrashes, reportNativeCrashes, NativeCrashCollector,
+  NativeCrashCapture, nativeCrashes, nativeCrashDiagnostics, reportNativeCrashes, NativeCrashCollector,
   NativeCrashRecord, MetricKit, ApplicationExitInfo, native crash, ANR, watchdog,
   "process the feedback", "verwerk de feedback", "feedback inbox", FB-, ticket, triage,
   list_feedback, get_feedback, get_feedback_screenshot, set_feedback_status,
@@ -136,7 +136,8 @@ The other options: `httpClient` (the host's HTTP stack),
 `pii`, `dependencyOf` (*Capturing*), `breadcrumbBuffer`, `beforeBreadcrumb`
 (*Breadcrumbs*), `onFeedbackSettled`,
 `feedbackContextDiagnostics` (groups of the app's state taken with each report's
-moment), `crashStore` and `feedbackStore` (your own stores), `installErrorHandlers`,
+moment), `nativeCrashDiagnostics` (the same groups with a native crash, *Native crashes*),
+`crashStore` and `feedbackStore` (your own stores), `installErrorHandlers`,
 `background`.
 
 - **A zone of your own.** The start installs none; `PlatformDispatcher.onError` catches
@@ -736,6 +737,16 @@ await NoticebirdFlutter.start(
   moment the run is known to have lived, beside it. `native.termination` (iOS crashes) says
   whether the system's reason was `recognized` (with `terminationCode`), `unrecognized` or
   `missing`, with its namespace, never its text; absent on a report stored before 0.11.0.
+- **The app's state** goes with a native crash only with `nativeCrashDiagnostics: true`
+  (off by default): the groups of `feedbackContextDiagnostics`, no second callback, as
+  `diagnostics` of the event, as the run last had them. They then leave the device without
+  anyone pressing send, hangs included, so keep content and identifiers out: a token's shape
+  is checked, not its meaning. The callback is asked up to twice a second on the main
+  thread, the first time right after the start: answer what is at hand, and never create a
+  service in it. At most 4 KiB, the last groups go first
+  (`noticebird.dropped_values` counts them). Never under `regulatedStrict`; a project with
+  that profile refuses such an event, so give the start that profile too. Turned off, what
+  earlier runs stored is not sent either.
 - **One crash, one event**: the event id derives from the report; a resend is a replay.
   Native reports skip the deduplication window, are capped at 10 per batch, leave the live
   trail alone, and `shouldCapture` sees the `NativeCrashRecord`. While crash uploads are
@@ -815,4 +826,5 @@ Native capture: implement `NativeCrashCollector` with a fake that emits
 | Feedback is `FeedbackRejected(noStore)` offline | No feedback store: on the web, under `regulatedStrict` or in a `background` start without one of your own. |
 | Feedback is `FeedbackRejected(strictProject)` | The project is `regulatedStrict` and the client's config is not: configure the same profile. |
 | Native crashes never arrive | No `nativeCrashes` at the UI start (or a client built without the start that never calls `reportNativeCrashes()`), crash uploads are off, it is a debug build without `includeDebugBuilds`, or the crash was on iOS 14 / below Android API 30 (JVM crashes excepted). |
+| A native crash arrives with no `diagnostics` | `nativeCrashDiagnostics` is off (the default) or was off in the run that crashed, the profile is `regulatedStrict`, there is no `feedbackContextDiagnostics` or it threw, or the run recorded no step before its last 500 ms or is not known. |
 | A native crash arrives with no trail | Under `regulatedStrict` none is persisted; otherwise the run recorded no step before its last 500 ms, died before Dart started, or is no longer among the last five runs the device keeps. |

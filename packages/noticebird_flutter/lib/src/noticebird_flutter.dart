@@ -105,7 +105,10 @@ final class NoticebirdFlutter {
   /// ([NoticebirdConfig]);
   /// [onFeedbackSettled] and [feedbackContextDiagnostics] are its
   /// feedback's ([FeedbackConfig.onSettled],
-  /// [FeedbackConfig.contextDiagnostics]).
+  /// [FeedbackConfig.contextDiagnostics]). [nativeCrashDiagnostics] sends
+  /// those groups with a native crash too, as the crashed run last had them
+  /// ([NoticebirdConfig.nativeCrashDiagnostics]); off by default, and never
+  /// under `regulatedStrict`.
   ///
   /// [background] starts the client of a headless background engine: it
   /// reports, but delivers nothing of earlier runs, flushes nothing by
@@ -130,6 +133,7 @@ final class NoticebirdFlutter {
     CrashDependency? Function(Object error)? dependencyOf,
     int breadcrumbBuffer = FeedbackReport.maxTrailItems,
     NativeCrashCollector? nativeCrashes,
+    bool nativeCrashDiagnostics = false,
     void Function(FeedbackSettled settled)? onFeedbackSettled,
     CrashOfflineStore? crashStore,
     FeedbackOfflineStore? feedbackStore,
@@ -152,6 +156,7 @@ final class NoticebirdFlutter {
       dependencyOf: dependencyOf,
       breadcrumbBuffer: breadcrumbBuffer,
       nativeCrashes: nativeCrashes,
+      nativeCrashDiagnostics: nativeCrashDiagnostics,
       onFeedbackSettled: onFeedbackSettled,
       crashStore: crashStore,
       feedbackStore: feedbackStore,
@@ -183,6 +188,7 @@ final class NoticebirdFlutter {
     required CrashDependency? Function(Object error)? dependencyOf,
     required int breadcrumbBuffer,
     required NativeCrashCollector? nativeCrashes,
+    required bool nativeCrashDiagnostics,
     required void Function(FeedbackSettled settled)? onFeedbackSettled,
     required CrashOfflineStore? crashStore,
     required FeedbackOfflineStore? feedbackStore,
@@ -243,6 +249,7 @@ final class NoticebirdFlutter {
         breadcrumbBuffer: breadcrumbBuffer,
         beforeBreadcrumb: beforeBreadcrumb,
         nativeCrashes: nativeCrashes,
+        nativeCrashDiagnostics: nativeCrashDiagnostics,
         offlineStore:
             crashStore ??
             (defaultCrashStore == null

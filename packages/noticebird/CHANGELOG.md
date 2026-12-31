@@ -29,9 +29,16 @@ before 0.11.0 is meant for release use.
 - A hang or a disk write delivered during the run it happened in goes to that
   run, by its process id or run id, with its route and trail. Until now it went
   to an earlier run or was dropped.
+- `NoticebirdConfig.nativeCrashDiagnostics` (off by default): a native crash
+  carries the groups of `FeedbackConfig.contextDiagnostics` as its run last had
+  them, sanitised as a feedback report's and within 4 KiB. The callback is then
+  also asked each time the run state is written, at most twice a second and at
+  a change between foreground and background. Never under `regulatedStrict`,
+  and not for the runs before it either once it is turned off.
 - For an own `NativeCrashCollector`: `NativeCrashRecord.termination` and
-  `mainThreadHang`, `NativeRecordedRun.aliveAt` and
-  `NativeEngineRecord.updatedAt` are new and optional, and
+  `mainThreadHang`, `NativeRecordedRun.aliveAt`,
+  `NativeEngineRecord.updatedAt`, `NativeRunState.diagnostics` and
+  `NativeEngineRecord.diagnostics` are new and optional, and
   `NativeRecordedRun.lastAliveAt` answers the run's last sign of life.
 - Breaking for an own `NativeCrashCollector`: `update` takes a function that
   answers the `NativeRunState`, which the collector calls when it writes. The

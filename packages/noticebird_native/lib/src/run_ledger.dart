@@ -140,6 +140,8 @@ final class RunLedger {
         if (_foreground != null) 'foreground': _foreground,
         'breadcrumbs': [for (final crumb in breadcrumbs) crumb.toJson()],
         if (!drops.isEmpty) 'breadcrumbDrops': drops.toJson(),
+        if (!_strict && state.diagnostics.isNotEmpty)
+          'diagnostics': state.diagnostics,
         'updatedAtMs': _clock().toUtc().millisecondsSinceEpoch,
       });
       if (utf8.encode(encoded).length <= maxEngineFileBytes ||
@@ -262,6 +264,7 @@ NativeEngineRecord? _readEngine(File file) {
       breadcrumbDrops:
           _readDrops(json['breadcrumbDrops']) +
           BreadcrumbDrops(stepsDropped: written.length - breadcrumbs.length),
+      diagnostics: _readDiagnostics(json['diagnostics']),
       updatedAt: momentFromEpochMs(json['updatedAtMs']),
     );
   } catch (_) {
@@ -349,6 +352,14 @@ BreadcrumbDrops _readDrops(Object? value) {
   }
   return const BreadcrumbDrops();
 }
+
+/// The groups of an engine file, by name; what is no group is skipped. Their
+/// values are the client's to check.
+Map<String, Map<String, Object?>> _readDiagnostics(Object? value) => {
+  if (value is Map<String, Object?>)
+    for (final MapEntry(key: name, value: group) in value.entries)
+      if (group is Map<String, Object?>) name: group,
+};
 
 Map<String, Object?>? _readJson(File file) {
   if (!file.existsSync()) return null;

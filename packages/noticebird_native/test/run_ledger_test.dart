@@ -4,6 +4,7 @@ import 'dart:io';
 import 'dart:isolate';
 
 import 'package:noticebird/noticebird.dart';
+import 'package:noticebird/src/breadcrumbs/run_trail.dart';
 import 'package:noticebird/src/protocol/native_crash_event.dart';
 import 'package:noticebird_native/src/native_crash_record_codec.dart';
 import 'package:noticebird_native/src/run_ledger.dart';
@@ -218,6 +219,7 @@ void main() {
       })!,
       runs,
       privacyProfile: CrashPrivacyProfile.privacyDefault,
+      withDiagnostics: false,
     )!;
     final killed = eventOf({
       'kind': 'anr',
@@ -307,18 +309,93 @@ void main() {
     );
   });
 
-  test('regulatedStrict never persists a trail', () {
+  test('the app\'s diagnostics are kept with the run and read back, and leave '
+      'the trail its room', () {
+    writeRun('run-current', startedAtMs: 1000);
+    final entry = ledger()..recordStart();
+    expect(engineJson('run-current', 'e1'), isNot(contains('diagnostics')));
+    // 10 KiB of steps and 4 KiB of groups, what the client gives at most.
+    final steps = <TypedBreadcrumb>[];
+    while (TypedBreadcrumb.trailBytes([...steps, _crumb(steps.length)]) <=
+        RunTrail.maxBytes) {
+      steps.add(_crumb(steps.length));
+    }
+    final groups = {
+      'a': {for (var i = 0; i < 32; i++) 'k$i': 'v' * 55},
+      'b': {for (var i = 0; i < 31; i++) 'k$i': 'v' * 55},
+    };
+    expect(
+      jsonEncode(groups).length,
+      inInclusiveRange(4000, CrashEvent.maxDiagnosticsBytes),
+    );
+    entry
+      ..update(() => NativeRunState(breadcrumbs: steps, diagnostics: groups))
+      ..flush();
+
+    final file = File('${root.path}/runs/run-current/engine-e1.json');
+    expect(file.lengthSync(), lessThanOrEqualTo(RunLedger.maxEngineFileBytes));
+    final engine = readRunLedger(
+      root,
+      currentRunId: 'x',
+      includeDebugBuilds: false,
+    ).single.engines.single;
+    expect(engine.diagnostics, groups);
+    expect(engine.breadcrumbs, hasLength(steps.length));
+    expect(engine.breadcrumbDrops.isEmpty, isTrue);
+  });
+
+  test('diagnostics that do not read cost only themselves', () {
+    writeRun('run-old', startedAtMs: 1000);
+    (ledger(runId: 'run-old')..recordStart())
+      ..update(() => NativeRunState(breadcrumbs: [_crumb(1)]))
+      ..flush();
+    final file = File('${root.path}/runs/run-old/engine-e1.json');
+    final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+    for (final (value, expected) in [
+      (null, const <String, Object?>{}),
+      ('text', const <String, Object?>{}),
+      ([1], const <String, Object?>{}),
+      (
+        {
+          'sync': {'pending': 1},
+          'list': [1],
+          'none': null,
+        },
+        const {
+          'sync': {'pending': 1},
+        },
+      ),
+    ]) {
+      file.writeAsStringSync(jsonEncode({...json, 'diagnostics': value}));
+      final engine = readRunLedger(
+        root,
+        currentRunId: 'x',
+        includeDebugBuilds: false,
+      ).single.engines.single;
+      expect(engine.diagnostics, expected, reason: '$value');
+      expect(engine.breadcrumbs, hasLength(1), reason: '$value');
+    }
+  });
+
+  test('regulatedStrict never persists a trail or diagnostics', () {
     final entry = ledger(profile: CrashPrivacyProfile.regulatedStrict)
       ..recordStart();
     entry
       ..update(
-        () => NativeRunState(routeTemplate: '/home', breadcrumbs: [_crumb(1)]),
+        () => NativeRunState(
+          routeTemplate: '/home',
+          breadcrumbs: [_crumb(1)],
+          diagnostics: const {
+            'sync': {'pending': 1},
+          },
+        ),
       )
       ..flush();
 
     final json = engineJson('run-current', 'e1');
     expect(json['breadcrumbs'], isEmpty);
     expect(json, isNot(contains('breadcrumbDrops')));
+    expect(json, isNot(contains('diagnostics')));
     expect(json['routeTemplate'], '/home');
   });
 
@@ -468,6 +545,7 @@ void main() {
       includeDebugBuilds: false,
     ).single;
     expect(run.engines.single.breadcrumbs.single.action, 'route.push');
+    expect(run.engines.single.diagnostics, isEmpty);
     expect(run.engines.single.updatedAt, DateTime.utc(2026, 9, 25, 8, 40));
     expect(run.lastAliveAt, DateTime.utc(2026, 9, 25, 8, 40));
   });

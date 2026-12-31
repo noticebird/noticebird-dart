@@ -73,6 +73,7 @@ final class NoticebirdConfig {
     this.shouldCapture,
     this.dependencyOf,
     this.nativeCrashes,
+    this.nativeCrashDiagnostics = false,
     this.feedback,
     this.locale,
   }) : platform =
@@ -213,6 +214,18 @@ final class NoticebirdConfig {
   /// `NoticebirdFlutter.start` does) delivers. [shouldCapture] is asked with the
   /// [NativeCrashRecord] of each report.
   final NativeCrashCollector? nativeCrashes;
+
+  /// Whether a report of [nativeCrashes] carries the app's own groups,
+  /// `FeedbackConfig.contextDiagnostics` of [feedback], as they were when the
+  /// collector last wrote down the run: at most twice a second as steps are
+  /// recorded or the route changes, and when the app comes to or leaves the
+  /// foreground. They are sanitised as a feedback report's, within
+  /// [CrashEvent.maxDiagnosticsBytes], and kept with the run on the device.
+  ///
+  /// `false` (the default) neither asks for them nor keeps or sends them, those
+  /// an earlier run kept included. Never under
+  /// [CrashPrivacyProfile.regulatedStrict], whatever this says.
+  final bool nativeCrashDiagnostics;
 
   /// How user feedback is delivered, from `package:noticebird/feedback.dart`;
   /// `null` (the default) is off, and `NoticebirdClient.captureFeedback`

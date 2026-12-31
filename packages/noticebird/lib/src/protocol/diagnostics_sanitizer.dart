@@ -1,14 +1,18 @@
-import 'package:noticebird_protocol/feedback.dart';
+import 'dart:convert';
+
 import 'package:noticebird_protocol/noticebird_protocol.dart';
 
 /// The name of the diagnostics group in which the client notes what it left
-/// out of a report ([sanitizeDiagnostics]). A host's group of that name is
-/// left out.
+/// out of a feedback report or a native crash ([sanitizeDiagnostics]). A
+/// host's group of that name is left out.
 const clientNoteGroup = 'noticebird';
 
-/// [context] and then [host], the diagnostics groups of a report, as values
-/// the report takes, with what was left out noted in the group
-/// [clientNoteGroup] together with [notes].
+/// How many values were left out, in the group [clientNoteGroup].
+const _droppedValues = 'dropped_values';
+
+/// [context] and then [host], the diagnostics groups of a feedback report or
+/// a native crash, as values it takes within [maxBytes], with what was left
+/// out noted in the group [clientNoteGroup] together with [notes].
 ///
 /// Nothing a host passes refuses a report; what the report's rules refuse
 /// is left out and counted (`dropped_values` in the note):
@@ -21,8 +25,7 @@ const clientNoteGroup = 'noticebird';
 ///   [DiagnosticGroups.maxValues];
 /// - a value whose key is no key, and a value the report does not take: free
 ///   text, a map, a list, a number that is not finite;
-/// - the last groups, until the whole fits
-///   [FeedbackReport.maxDiagnosticsBytes].
+/// - the last groups, until the whole fits [maxBytes].
 ///
 /// An [Enum] is sent as its name and a [DateTime] in UTC; every other value
 /// as [DiagnosticGroups.build] types it.
@@ -37,13 +40,19 @@ Map<String, Map<String, DiagnosticValue>> sanitizeDiagnostics({
   Map<String, Map<String, Object?>> host = const {},
   Map<String, Object> notes = const {},
   int droppedBefore = 0,
+  required int maxBytes,
   void Function(int dropped)? dropped,
 }) {
   var droppedValues = droppedBefore;
   final groups = <String, Map<String, DiagnosticValue>>{};
+  // What the groups take at least. Past [maxBytes] every later group goes,
+  // so its values are counted without being read: this runs on the app's
+  // main thread, for a native crash up to twice a second.
+  var bytes = 0;
   for (final source in [context, host]) {
     for (final MapEntry(key: name, value: values) in source.entries) {
-      if (name == clientNoteGroup ||
+      if (bytes > maxBytes ||
+          name == clientNoteGroup ||
           groups.containsKey(name) ||
           !DiagnosticGroups.keyPattern.hasMatch(name) ||
           groups.length >= DiagnosticGroups.maxGroups - 1) {
@@ -53,7 +62,7 @@ Map<String, Map<String, DiagnosticValue>> sanitizeDiagnostics({
       final group = <String, DiagnosticValue>{};
       for (final MapEntry(:key, :value) in values.entries) {
         final typed = group.length < DiagnosticGroups.maxValues
-            ? _typed(name, key, value)
+            ? _typed(name, key, value, maxBytes)
             : null;
         if (typed == null) {
           droppedValues++;
@@ -61,21 +70,25 @@ Map<String, Map<String, DiagnosticValue>> sanitizeDiagnostics({
           group[key] = typed;
         }
       }
-      if (group.isNotEmpty) groups[name] = group;
+      if (group.isEmpty) continue;
+      groups[name] = group;
+      bytes += jsonEncode({
+        for (final MapEntry(:key, :value) in group.entries) key: value.json,
+      }).length;
     }
   }
 
   Map<String, Map<String, DiagnosticValue>> withNote() {
     final note = <String, Object>{
       ...notes,
-      if (droppedValues > 0) 'dropped_values': droppedValues,
+      if (droppedValues > 0) _droppedValues: droppedValues,
     };
     return {
       ...groups,
       if (note.isNotEmpty)
         clientNoteGroup: {
           for (final MapEntry(:key, :value) in note.entries)
-            key: _typed(clientNoteGroup, key, value)!,
+            key: _typed(clientNoteGroup, key, value, maxBytes)!,
         },
     };
   }
@@ -88,7 +101,7 @@ Map<String, Map<String, DiagnosticValue>> sanitizeDiagnostics({
           name: {
             for (final MapEntry(:key, :value) in group.entries) key: value.json,
           },
-      }, maxBytes: FeedbackReport.maxDiagnosticsBytes);
+      }, maxBytes: maxBytes);
       dropped?.call(droppedValues);
       return built;
     } on ProtocolException {
@@ -103,9 +116,27 @@ Map<String, Map<String, DiagnosticValue>> sanitizeDiagnostics({
   }
 }
 
+/// [stored], the groups [sanitizeDiagnostics] made and a collector kept, as
+/// the values a native crash takes, by the same rules again: what does not
+/// pass is left out and counted with what was left out then.
+Map<String, Map<String, DiagnosticValue>> restoreDiagnostics(
+  Map<String, Map<String, Object?>> stored, {
+  required int maxBytes,
+}) => sanitizeDiagnostics(
+  host: {
+    for (final MapEntry(key: name, value: group) in stored.entries)
+      if (name != clientNoteGroup) name: group,
+  },
+  droppedBefore: switch (stored[clientNoteGroup]?[_droppedValues]) {
+    final int count when count > 0 => count,
+    _ => 0,
+  },
+  maxBytes: maxBytes,
+);
+
 /// [value] under [key] of the group [name] as a value the report takes, or
 /// `null` when it takes none.
-DiagnosticValue? _typed(String name, String key, Object? value) {
+DiagnosticValue? _typed(String name, String key, Object? value, int maxBytes) {
   final converted = switch (value) {
     Enum() => value.name,
     DateTime() => value.toUtc(),
@@ -114,7 +145,7 @@ DiagnosticValue? _typed(String name, String key, Object? value) {
   try {
     return DiagnosticGroups.build({
       name: {key: converted},
-    }, maxBytes: FeedbackReport.maxDiagnosticsBytes)[name]![key];
+    }, maxBytes: maxBytes)[name]![key];
   } on ProtocolException {
     return null;
   }

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:noticebird/feedback.dart';
 import 'package:noticebird/noticebird.dart';
 import 'package:noticebird_native/noticebird_native.dart';
 import 'package:noticebird_native/src/native_crash_capture.dart'
@@ -468,6 +469,55 @@ void main() {
       ]);
     },
   );
+
+  test('end to end: the app is asked for its groups once per write of the '
+      'ledger, and the crash of that run carries the last ones', () async {
+    var asked = 0;
+    NoticebirdClient client(CrashTransport transport) => NoticebirdClient(
+      config: NoticebirdConfig(
+        privacyProfile: CrashPrivacyProfile.privacyDefault,
+        app: _app,
+        platform: _platform,
+        sessionIdFactory: () => 'run_0000000000000001',
+        nativeCrashes: capture(),
+        nativeCrashDiagnostics: true,
+        feedback: FeedbackConfig(
+          contextDiagnostics: () => {
+            'sync': {'asked': ++asked, 'note': 'in words'},
+          },
+        ),
+      ),
+      transport: transport,
+    );
+    final engine = client(_RecordingTransport());
+    await pumpEventQueue();
+    expect(asked, 0, reason: 'the start\'s own write asks nothing');
+
+    for (var burst = 1; burst <= 2; burst++) {
+      for (var step = 0; step < 200; step++) {
+        engine.addBreadcrumb('Step $step');
+      }
+      expect(asked, burst - 1, reason: 'a step does not wait for the app');
+      await Future<void>.delayed(const Duration(milliseconds: 600));
+      expect(asked, burst);
+    }
+
+    // The next start: this run is an earlier one now.
+    Directory(
+      '${root.path}/runs/${'a' * 32}',
+    ).renameSync('${root.path}/runs/${'b' * 32}');
+    native
+      ..writeRun('b' * 32, 1790323200000)
+      ..inbox.add(_nativeRecord('5'));
+    final transport = _RecordingTransport();
+    await client(transport).reportNativeCrashes();
+
+    expect(transport.events.single['breadcrumbs'], hasLength(50));
+    expect(transport.events.single['diagnostics'], {
+      'sync': {'asked': 2},
+      'noticebird': {'dropped_values': 1},
+    });
+  });
 
   test('a run noticebird 0.7.0 recorded, its trail of the shape before '
       'protocol v2 of a breadcrumb, still reports its crash, with an empty '

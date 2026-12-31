@@ -1,8 +1,12 @@
 ## 0.11.0
 
 Moves with `noticebird` 0.11.0 and `noticebird_protocol` 0.11.0: crash events
-are of schema 8, which only a platform that reads it accepts. No change in
-this package.
+are of schema 8, which only a platform that reads it accepts.
+
+- `NoticebirdFlutter.start(nativeCrashDiagnostics: true)` sends the groups of
+  `feedbackContextDiagnostics` with a native crash too, as the crashed run last
+  had them: no second callback. Off by default, never under `regulatedStrict`
+  (`NoticebirdConfig.nativeCrashDiagnostics`).
 
 ## 0.10.1
 

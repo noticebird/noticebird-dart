@@ -26,6 +26,9 @@ schema 8, which only a platform that reads it accepts.
 - iOS: a MetricKit hang shorter than two seconds is no longer reported.
 - While the watch runs, a run's last sign of life is at most five seconds old,
   also when the app did nothing or was stuck.
+- The run ledger keeps the app's diagnostics groups with a run's route and
+  trail, when the start has `nativeCrashDiagnostics: true`, and a crash of that
+  run carries them. An engine file 0.10.1 wrote still reads.
 - A full inbox drops hangs and disk writes before crashes, and crashes are
   delivered first.
 

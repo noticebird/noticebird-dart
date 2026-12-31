@@ -135,6 +135,7 @@ type's name instead, and any other type keeps its minified name.
 | breadcrumb message and details | the message redacted and cut to 200 chars, details per entry (above); `recentBreadcrumbs` keeps a step as recorded, its message up to 1000 | detail strings left out |
 | `groupingKey` | each part redacted and cut to 100 chars, empty parts left out, the first 8 kept; none left is no key | the same |
 | `dependency` | as declared, when the protocol takes it | the same |
+| a native crash's trail and `diagnostics` | the trail; `diagnostics` with `nativeCrashDiagnostics` only | neither stored nor sent |
 | offline store | any | must report `isEncrypted: true` or the config throws |
 
 ## Keys
@@ -199,6 +200,16 @@ start keeps none there; on the web their calls throw, so the start keeps none th
 | Exception class and its sanitized message; an Android abort message (not in `regulatedStrict`) | Tombstone log buffers, process arguments |
 | Hang duration, when the hang a run ended in began, disk-write bytes, when the run last showed a sign of life | Region format, device model beyond `deviceClass`, pid (used on device only), bundle path, TestFlight cohort |
 | The crashed run's app/platform metadata, session id, route template, trail (trail not in `regulatedStrict`) | Identity of any kind; `user`, `extra` |
+| Only with `nativeCrashDiagnostics: true`, never in `regulatedStrict`: the crashed run's groups of `feedbackContextDiagnostics` | The same groups without the setting: they are then not even asked for |
+
+`diagnostics` of a native crash take the groups, keys and values of a report's
+`diagnostics` (above), within 4 KiB (4,096 bytes) encoded: a group or value that breaks a
+rule is left out, the last groups go until the whole fits, and `noticebird.dropped_values`
+counts both; the note group has no other value here. The groups are those of the last write
+of the run ledger: at most every 500 ms while steps are recorded or the route changes, and
+when the app comes to or leaves the foreground. They are checked again before they are
+sent, and stay on the device when the setting is off by then. The shape of a value is
+checked, not its meaning: an account number is a token.
 
 On device: an inbox (≤ 20 reports, hangs and disk writes the first to go, ≤ 30 days,
 deleted on delivery) and a run ledger
