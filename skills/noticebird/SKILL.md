@@ -18,7 +18,7 @@ description: >
   sends", "scrub a breadcrumb", "reset Noticebird between tests", "the database timed
   out", "declare a dependency failure", "bundle an outage into one incident".
   Triggers on: noticebird_flutter, NoticebirdFlutter, NoticebirdFlutter.start,
-  reportZoneError, installErrorHandlers, background start,
+  reportZoneError, installErrorHandlers, background start, noticebird_bloc, NoticebirdBlocObserver,
   apiUrl, hostedApiUrl, NoticebirdNavigatorObserver, BlocObserver, ProviderObserver,
   ChangeNotifier, reportedContext, ReportedContext, testing.dart,
   NoticebirdRecorder, RecordingCrashTransport, resetForTesting,
@@ -72,16 +72,17 @@ and it changes how you use the API:
   `captureFeedback` refuses (an empty message, a contact address, a user context, a
   related event id). Release builds drop the value or reject the report.
 
-## Four packages
+## Five packages
 
 | Package | Depend on it when |
 |---|---|
 | `noticebird_flutter` | You are a Flutter app. This is the normal case: one start wires everything. |
 | `noticebird_native` | You also want native crashes, watchdog and ANR kills (iOS MetricKit, Android `ApplicationExitInfo`). An add-on with native code; see *Native crashes*. |
+| `noticebird_bloc` | You use bloc: every state change of a bloc or a cubit as a breadcrumb, with one line. An add-on, pure Dart; see *State changes as breadcrumbs*. |
 | `noticebird` | You are a Dart program outside Flutter: the pure-Dart client the start makes. `noticebird_flutter` re-exports it. |
 | `noticebird_protocol` | You build the wire format yourself (a tool, or a client of your own). `noticebird` re-exports it. |
 
-The four are versioned together: the repository tag `v<version>` tracks them.
+The five are versioned together: the repository tag `v<version>` tracks them.
 
 ## Bootstrap
 
@@ -107,7 +108,7 @@ MaterialApp(navigatorObservers: [NoticebirdNavigatorObserver(tracksRouteTemplate
 ```
 
 The packages are not on pub.dev: the app depends on `noticebird_flutter` (and
-`noticebird_native`) from the repository at the release's tag, with `noticebird` and
+`noticebird_native` and `noticebird_bloc`) from the repository at the release's tag, with `noticebird` and
 `noticebird_protocol` at the same tag as `dependency_overrides` — the YAML is in the
 repository's `docs/integration.md`, §1 "Depend on the SDK".
 
@@ -363,14 +364,15 @@ Navigation breadcrumbs come from the navigator observer (*Route context*): `Open
 records the system's memory pressure (Android's `onTrimMemory`/`onLowMemory`, iOS's memory
 warning) as `The system reported memory pressure`, action `memory_pressure`, category
 `system`, level warning, at most one a minute. State
-changes come from an observer you write (*State changes as breadcrumbs*).
+changes come from `noticebird_bloc`'s observer, or from one you write for another library
+(*State changes as breadcrumbs*).
 
 **Upgrading from 0.7.** `addBreadcrumb` takes the message first, and the client sets
 the time: a 0.7 step of a category enum, an action and tag data becomes
 `addBreadcrumb('List opened', action: 'list.open', category: 'ui', details: {'feature':
 'lists'})` — the category a free short token, the tags plain details. The bloc observer,
-its start options and its error report are gone: write the few lines of *State changes
-as breadcrumbs*. Each package's `CHANGELOG.md` lists what was removed. A build still on 0.7.0
+its start options and its error report are gone from the start: a bloc app adds
+`noticebird_bloc`, which reports no errors (*State changes as breadcrumbs*). Each package's `CHANGELOG.md` lists what was removed. A build still on 0.7.0
 keeps working: it sends crash schema 5 and feedback schema 2 with the old breadcrumbs,
 which the platform converts on arrival (the message from the old `component` and
 `operation` tags, the other tags as details) and shows without change markers.
@@ -526,8 +528,9 @@ final outcome = await Noticebird.captureFeedback(
 );
 ```
 
-Leave the sheet's own state out of the trail (the observer you write skips it), so the
-user's typing does not push out the steps that led to the report: the trail is taken at
+Leave the sheet's own state out of the trail (`NoticebirdBlocObserver`'s `skip`, or a
+condition in the observer you write), so the user's typing does not push out the steps
+that led to the report: the trail is taken at
 the capture. `relatedEventId` is a `CaptureResult.eventId`, or
 `await Noticebird.eventIdOf(error)` for the error an error screen shows.
 `Noticebird.reportedContext` answers the app, the platform (operating system, its
@@ -605,36 +608,61 @@ exactly one block back and does nothing else (`reference/processing-reports.md`,
 
 ## State changes as breadcrumbs
 
-The SDK knows no state-management library. A few lines in the observer
-your library has turn its changes into breadcrumbs; `BreadcrumbNames.typeName`
-names a type as a breadcrumb does (no type arguments, no leading `_`, a
-freezed `_$…Impl` reduced to its case), never by an object's text. Put in
-`details` only what you chose to show — a status enum's name, a count — never
-a state's `toString()`:
+The client and the start know no state-management library. For blocs and
+cubits the add-on `noticebird_bloc` records every state change; for
+another library, write a few lines in the observer it has.
+
+### bloc
 
 ```dart
-// bloc: set once, after the start.
-final class TrailObserver extends BlocObserver {
-  @override
-  void onChange(BlocBase<dynamic> bloc, Change<dynamic> change) {
-    super.onChange(bloc, change);
-    if (bloc is FeedbackFormCubit) return; // the sheet's own typing stays out
-    final state = change.nextState;
-    final name = BreadcrumbNames.typeName('${bloc.runtimeType}');
-    Noticebird.addBreadcrumb(
-      '$name changed',
-      // One action per bloc type, so the trail shows what changed since its last step;
-      // an action the protocol refuses (a name that starts with a digit) is left out.
-      action: name.isEmpty
-          ? null
-          : '${name[0].toLowerCase()}${name.substring(1)}.change',
-      category: 'bloc',
-      details: {if (state is ListState) 'status': state.status.name},
-    );
-  }
-}
-// Bloc.observer = TrailObserver();
+import 'package:noticebird_bloc/noticebird_bloc.dart';
 
+// Once, after the start and before the first bloc is made.
+Bloc.observer = NoticebirdBlocObserver();
+```
+
+Every change of a bloc or a cubit is then one step: `CartBloc changed`, with
+the action `bloc.CartBloc`, the category `bloc` and as its details the types
+of the `event` (a bloc's only) and the new `state`. It never holds the text
+of an event or a state. What the app adds, it chooses:
+
+```dart
+Bloc.observer = NoticebirdBlocObserver(
+  // Details beside `event` and `state`; the event is null for a cubit.
+  details: (bloc, event, state) => {
+    if (state is ListState) 'status': state.status.name,
+  },
+  // A readable name in an obfuscated build; null: the type's own.
+  nameOf: (bloc) => bloc is CartBloc ? 'CartBloc' : null,
+  // Left out of the trail: the feedback sheet's own typing.
+  skip: (bloc) => bloc is FeedbackFormCubit,
+  // The observer the app already has gets every callback.
+  observer: AppBlocObserver(),
+);
+```
+
+A build with `--obfuscate`, and a release build for the web, minifies type
+names: without `nameOf` a step then reads `fl changed` with the action
+`bloc.fl`, and its `event` and `state` are as unreadable. A detail the app
+names `event` or `state` replaces the type there, and an enum value's `name`
+stays readable. `nameOf` names a type, never one bloc by an id. When neither it
+nor the type gives a usable name, the step reads `A bloc changed` and has no
+action.
+
+A `details` that throws costs only its own details, a `skip` that throws leaves
+the bloc out, a `nameOf` that throws leaves the name to the type. What the
+app's own `observer` throws reaches the bloc, as it does without this one.
+
+The observer reports no errors (below); `onError` is only passed on.
+
+### Another library
+
+`BreadcrumbNames.typeName` names a type as a breadcrumb does (no type
+arguments, no leading `_`, a freezed `_$…Impl` reduced to its case), never by
+an object's text. Put in `details` only what you chose to show — a status
+enum's name, a count — never a state's `toString()`:
+
+```dart
 // Riverpod 2 (Riverpod 3 passes a ProviderObserverContext instead):
 // ProviderScope(observers: [TrailProviderObserver()], …)
 final class TrailProviderObserver extends ProviderObserver {
@@ -660,8 +688,8 @@ An error a bloc or a notifier catches is reported where it is caught, with
 `Noticebird.captureException(error, stack, handled: true)`.
 
 Mind the cost: a state holder that changes with every keystroke pushes the 50 breadcrumbs
-an event carries out before the crash. Skip it in the observer, or only record the
-changes a reader needs.
+an event carries out before the crash. Leave it out (`NoticebirdBlocObserver`'s `skip`,
+or a condition in your own observer).
 
 ## Live debug sessions
 
@@ -761,11 +789,11 @@ Native capture: implement `NativeCrashCollector` with a fake that emits
 | An event arrives without its `dependency` | The protocol refused it — a name with a capital, a space or past 48 characters, a code past 8 letters and digits — its name or code reads as a phone number, an id, an IP address or a credential, or `dependencyOf` threw or answered `null`. An explicit one the protocol refuses throws in a debug build. |
 | One outage shows as separate issues, not one incident | Their events name no `dependency`, or name the service differently (`db` here, `database` there): name the service, the same everywhere. |
 | A route shows as `MaterialPageRoute` | Its name is a raw path or none: give the observer a `describe`, or name routes by their template. |
-| A feedback report names the sheet's route, or the trail is full of typing | The moment was taken at send rather than when the sheet opened; the observer you wrote does not skip the sheet's state. |
+| A feedback report names the sheet's route, or the trail is full of typing | The moment was taken at send rather than when the sheet opened; the sheet's state is not left out of the trail (`NoticebirdBlocObserver`'s `skip`, or your own observer). |
 | Stack trace is `<no-app-frames>` | Only app frames are kept — `package:` frames and, on the web, the frames of the compiled `<name>.dart.js` and its parts — and the trace held none, such as one from the engine or `canvaskit.js` alone. |
 | A tag or `extra` key vanished | Not in `AllowedTag`, or caught by the forbidden-key list. |
 | `setRouteTemplate` throws | A raw route with an id, a query or a fragment in it — pass the template. |
-| Breadcrumbs missing from an event | A previous event carried them, a chatty state holder pushed them out (skip it in your observer), or the step went over the event's 16 KiB of breadcrumbs (the oldest go first). An action or category the protocol refuses (`Route.Push`) costs only that field, never the step. |
+| Breadcrumbs missing from an event | A previous event carried them, a chatty state holder pushed them out (leave it out: `NoticebirdBlocObserver`'s `skip`, or your own observer), or the step went over the event's 16 KiB of breadcrumbs (the oldest go first). An action or category the protocol refuses (`Route.Push`) costs only that field, never the step. |
 | A breadcrumb detail vanished | Its name names a credential, a health measure or an identity (`password`, `heartRate`, `userId`), it reads as one together with its value, it is no detail value (a space, a nested map, a number past 2^53), it is past the 16th, the step went over 512 bytes, or it is a string under `regulatedStrict`. |
 | The start throws | Deliberate: an unencrypted store under `regulatedStrict`, an `appName` the protocol refuses, or a cap outside its range. |
 | A report's diagnostics or screenshot are missing | Left out by the sanitising; its `noticebird` group says what (`dropped_values`, `screenshot_dropped`). |

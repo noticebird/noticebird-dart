@@ -3,7 +3,7 @@
 Thanks for helping improve the Noticebird SDK. This repository holds the
 client packages only — the pure-Dart `noticebird_protocol` and `noticebird`
 client, the Flutter `noticebird_flutter` start and the `noticebird_native`
-add-on. Service-side code does not belong here.
+and `noticebird_bloc` add-ons. Service-side code does not belong here.
 
 ## Development setup
 
@@ -19,6 +19,9 @@ Run the checks that CI enforces:
 # pure-Dart protocol package and client
 cd packages/noticebird_protocol && fvm dart format --output=none --set-exit-if-changed . && fvm dart analyze && fvm dart test
 cd packages/noticebird && fvm dart format --output=none --set-exit-if-changed . && fvm dart analyze && fvm dart test && fvm dart pub publish --dry-run
+
+# bloc add-on (pure Dart)
+cd packages/noticebird_bloc && fvm dart format --output=none --set-exit-if-changed . && fvm dart analyze && fvm dart test && fvm dart pub publish --dry-run
 
 # Flutter start and its example
 cd packages/noticebird_flutter && fvm dart format --output=none --set-exit-if-changed . && fvm flutter analyze && fvm flutter test && fvm flutter pub publish --dry-run
@@ -38,10 +41,11 @@ The publish dry-runs need a clean tree.
 - Add or update tests for every behavioral change. Protocol changes need
   compatibility/property coverage; SDK changes need capture, privacy, queue,
   retry, or handler coverage as appropriate.
-- Keep the boundary intact: `noticebird_protocol` and `noticebird` stay pure
-  Dart (no Flutter import), everything that needs Flutter lives in
-  `noticebird_flutter`, no package knows a state-management library, and no
-  package depends on a service-side package.
+- Keep the boundary intact: `noticebird_protocol`, `noticebird` and
+  `noticebird_bloc` stay pure Dart (no Flutter import), everything that needs
+  Flutter lives in `noticebird_flutter`, only `noticebird_bloc` knows a
+  state-management library and no package depends on it, and no package
+  depends on a service-side package.
 - Preserve the privacy and reliability invariants:
   - the SDK must never crash or hang the host application;
   - never capture secrets, tokens, or regulated/health data — extend the
@@ -57,7 +61,7 @@ The publish dry-runs need a clean tree.
 - CI runs format, analyze, tests, and the repository-boundary scan on every pull
   request; all must pass. A push to `main` or `develop` runs CI only when its
   commit message carries `[ci]`.
-- The four packages move together, on one version. User-facing changes
+- The five packages move together, on one version. User-facing changes
   update the relevant package `CHANGELOG.md`, and releases are published from
   immutable tags — do not bump published versions or move tags in a feature
   pull request.

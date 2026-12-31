@@ -1,6 +1,6 @@
 ## 0.11.0
 
-Moves with `noticebird`, `noticebird_flutter` and `noticebird_native` 0.11.0.
+Moves with the other packages, `noticebird_bloc` among them, which is new.
 The crash event's schema moves to 8; the feedback report's (3) is unchanged.
 
 An app on 0.11.0 sends crash schema 8, which only a platform that reads it

@@ -19,32 +19,39 @@ dependencies:
   noticebird_flutter:
     git:
       url: https://github.com/noticebird/noticebird-dart.git
-      ref: v0.10.1
+      ref: v0.11.0
       path: packages/noticebird_flutter
   noticebird_native: # only for native crashes, §11
     git:
       url: https://github.com/noticebird/noticebird-dart.git
-      ref: v0.10.1
+      ref: v0.11.0
       path: packages/noticebird_native
+  noticebird_bloc: # only for an app that uses bloc, §3
+    git:
+      url: https://github.com/noticebird/noticebird-dart.git
+      ref: v0.11.0
+      path: packages/noticebird_bloc
 
 dependency_overrides:
   noticebird:
     git:
       url: https://github.com/noticebird/noticebird-dart.git
-      ref: v0.10.1
+      ref: v0.11.0
       path: packages/noticebird
   noticebird_protocol:
     git:
       url: https://github.com/noticebird/noticebird-dart.git
-      ref: v0.10.1
+      ref: v0.11.0
       path: packages/noticebird_protocol
 ```
 
-Move every `ref` together: the four packages are released as one version.
+Move every `ref` together: the five packages are released as one version.
 
 Native crash capture is a separate add-on package, `noticebird_native`
-(§11); a consumer that does not add it carries no native code. A program
-outside Flutter uses the pure-Dart client `noticebird` on its own (§12).
+(§11); a consumer that does not add it carries no native code. The
+breadcrumbs of an app's blocs and cubits are one too, `noticebird_bloc` (§3),
+the only package that depends on `bloc`. A program outside Flutter uses the
+pure-Dart client `noticebird` on its own (§12).
 
 ## 2. Start
 
@@ -185,36 +192,55 @@ and reports from them with `Noticebird.captureException`.
 
 ### State changes
 
-The SDK knows no state-management library. A few lines in the observer
-your library has turn its changes into breadcrumbs; `BreadcrumbNames.typeName`
-names a type as a breadcrumb does (no type arguments, no leading `_`, a
-freezed `_$…Impl` reduced to its case), never by an object's text. Put in
-`details` only what you chose to show — a status enum's name, a count — never
-a state's `toString()`:
+The client and the start know no state-management library. For blocs and
+cubits the add-on `noticebird_bloc` (§1) records every state change; for
+another library, write a few lines in the observer it has.
+
+#### bloc
 
 ```dart
-// bloc: set once, after the start.
-final class TrailObserver extends BlocObserver {
-  @override
-  void onChange(BlocBase<dynamic> bloc, Change<dynamic> change) {
-    super.onChange(bloc, change);
-    if (bloc is FeedbackFormCubit) return; // the sheet's own typing stays out
-    final state = change.nextState;
-    final name = BreadcrumbNames.typeName('${bloc.runtimeType}');
-    Noticebird.addBreadcrumb(
-      '$name changed',
-      // One action per bloc type, so the trail shows what changed since its last step;
-      // an action the protocol refuses (a name that starts with a digit) is left out.
-      action: name.isEmpty
-          ? null
-          : '${name[0].toLowerCase()}${name.substring(1)}.change',
-      category: 'bloc',
-      details: {if (state is ListState) 'status': state.status.name},
-    );
-  }
-}
-// Bloc.observer = TrailObserver();
+import 'package:noticebird_bloc/noticebird_bloc.dart';
 
+// Once, after the start and before the first bloc is made.
+Bloc.observer = NoticebirdBlocObserver();
+```
+
+Every change of a bloc or a cubit is then one step: `CartBloc changed`, with
+the action `bloc.CartBloc`, the category `bloc` and as its details the types
+of the `event` (a bloc's only) and the new `state`. It never holds the text
+of an event or a state. What the app adds, it chooses:
+
+```dart
+Bloc.observer = NoticebirdBlocObserver(
+  // Details beside `event` and `state`; the event is null for a cubit.
+  details: (bloc, event, state) => {
+    if (state is ListState) 'status': state.status.name,
+  },
+  // A readable name in an obfuscated build; null: the type's own.
+  nameOf: (bloc) => bloc is CartBloc ? 'CartBloc' : null,
+  // Left out of the trail: the feedback sheet's own typing.
+  skip: (bloc) => bloc is FeedbackFormCubit,
+  // The observer the app already has gets every callback.
+  observer: AppBlocObserver(),
+);
+```
+
+A build with `--obfuscate`, and a release build for the web, minifies type
+names: without `nameOf` a step then reads `fl changed` with the action
+`bloc.fl`, and its `event` and `state` are as unreadable. A detail the app
+names `event` or `state` replaces the type there. The
+[package's README](../packages/noticebird_bloc/README.md) has the rules.
+
+The observer reports no errors (below); `onError` is only passed on.
+
+#### Another library
+
+`BreadcrumbNames.typeName` names a type as a breadcrumb does (no type
+arguments, no leading `_`, a freezed `_$…Impl` reduced to its case), never by
+an object's text. Put in `details` only what you chose to show — a status
+enum's name, a count — never a state's `toString()`:
+
+```dart
 // Riverpod 2 (Riverpod 3 passes a ProviderObserverContext instead):
 // ProviderScope(observers: [TrailProviderObserver()], …)
 final class TrailProviderObserver extends ProviderObserver {
@@ -531,8 +557,9 @@ final outcome = await Noticebird.captureFeedback(
 );
 ```
 
-Leave the sheet's own state out of the trail (the observer you write skips
-it), so the user's typing does not push out the steps before it. The trail itself is taken at the capture. The moment's
+Leave the sheet's own state out of the trail (`NoticebirdBlocObserver`'s
+`skip`, or a condition in the observer you write), so the user's typing does
+not push out the steps before it. The trail itself is taken at the capture. The moment's
 route is the client's route template unless `feedbackMoment(routeTemplate:)`
 names one; it is checked where the report is built, by
 `NoticebirdClient.isRouteTemplate` and redacted as `setRouteTemplate`'s is: a
