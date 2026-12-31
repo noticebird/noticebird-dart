@@ -39,6 +39,12 @@ void main() {
     'keys without a value': (length) => _repeated('token: password=', length),
     'schemes': (length) => 'token: ${_repeated('basic ', length)}',
     'starts of URLs': (length) => _repeated('://a', length),
+    'keys in quotes and words': (length) => _repeated('"token": a, ', length),
+    'maps without an end': (length) => _repeated('token:{a ', length),
+    'maps in maps': (length) => 'token: ${_repeated('{a:', length)}',
+    'prose after a key': (length) => _repeated('token: token is ', length),
+    'spaces after a key': (length) => 'token:${' ' * length}token is',
+    'spaces after a key in quotes': (length) => '"token": a${' ' * length}b',
     'equals signs': (length) => 'token${'=' * length} x',
     'source locations': (length) => 'token for ${_repeated('.js:1', length)}%',
     'prose': (length) => _repeated('the token is abc123, it said; ', length),
@@ -104,6 +110,10 @@ void main() {
       ('open postgres://zqbob:zqp!ss@db/x now', 'zq'),
       ('Authorization: Basic\nPassword: zqabcdef now', 'zq'),
       ('password set to "zqab zqcd" now', 'zq'),
+      ('{"password": zq!zq#zq, "a":1}', 'zq'),
+      ('{"password": zqabcdef }', 'zq'),
+      ('{"password": {"value": "zqab zqcd"}}', 'zq'),
+      ('Invalid token: password is zq1ab!cd', 'zq'),
     ]) {
       test(text, () {
         const maxLength = 512;

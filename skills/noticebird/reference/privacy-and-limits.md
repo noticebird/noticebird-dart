@@ -86,6 +86,8 @@ Prose about a credential stays, the credential goes:
 | `token abc123`, `the password hunter`, `password is hunter` | `token [REDACTED]`, `the password [REDACTED]`, `password is [REDACTED]` |
 | `password for bob is hunter2` | `password for bob is [REDACTED]` |
 | `password set to "hunter two"` | `password set to [REDACTED]` |
+| `column refresh_token of relation "sessions"` | as written |
+| `Invalid token: password is hunter2` | `Invalid [REDACTED] password is [REDACTED]` |
 | `token: abc`, `Bearer abc`, `Authorization: Basic abc` | `[REDACTED]`, the word included |
 | `op:deleteDeviceToken` (a credential word ends the text) | `op:deleteDeviceToken.` |
 
@@ -93,15 +95,24 @@ Right after a credential word, or a word that leads to its value (`is`, `value`,
 only a word of a closed list of plain words (English, and some Dutch) stays, so a word the
 list does not know goes there even when it is prose. Further on in the clause a word goes
 when it looks like a value: six or more characters that mix letters and digits, the padding
-of Base64 (`==`), words in quotes unless each is on the list, or, after `is` or `was`,
-anything not plainly written. Kept there are a source location, a URL, a time of day, a
-32-bit error code (`0x80090030`), an Apple device model (`iPhone15,2`) and names such as
+of Base64 (`==`), or, after `is` or `was`, anything not plainly written. Words in quotes are
+often a name there (`API key missing for flavor 'staging'`) and stay, unless one looks like a
+value or something leads to them: `is`, `set to`, `changed from … to`, `provided`, `given as`,
+`for bob:`. Kept there are a source location, a URL, the path of a versioned API
+(`/v1/session`), a time of day, a 32-bit error code (`0x80090030`), an Apple device model
+(`iPhone15,2`) and names such as
 `HTTP/1.1` and `OAuth2Exception`. The login of a URL goes: `https://[REDACTED]@host`.
 
 What this lets through:
 
 - a password that is itself a word of the list (`password is expired`);
-- an all-letter password further on in the clause (`password for bob is hunter`);
+- an all-letter password further on in the clause (`password for bob is hunter`), or one in
+  quotes that nothing leads to (`password refused, "hunter two"`);
+- of a value of several words without quotes all but the first
+  (`{password: hunter two}`), and of a list all but its first word
+  (`"password": ["hunter two", "x"]`);
+- what follows a key without a value on the same line, when prose about another
+  credential comes between (`token: token for bob is "hunter two"`);
 - a credential under a word that is not one of the six above (`passwd`, `cookie`,
   `private_key`), unless it has a form of its own.
 

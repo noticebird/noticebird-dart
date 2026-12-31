@@ -1,3 +1,5 @@
+import 'dart:math';
+
 import 'package:noticebird_protocol/noticebird_protocol.dart';
 
 /// A word a credential follows in running text: a
@@ -24,6 +26,10 @@ final credentialWordAhead = '$spokenCredentialWord(?:\\s|\\.?\$)';
 const quotedValue =
     r'''(?:\\"(?:(?!\\")[^\n])*(?:\\"|$)|"(?:\\.|[^"\\\n])*(?:"|\\?$)|'(?:\\.|[^'\\\n])*(?:'|\\?$)|`[^`\n]*(?:`|$))''';
 
+/// A map, as JSON or Dart writes one, with two levels of maps in it. One the
+/// text ends in counts as closed.
+const mapValue = r'\{(?:[^{}]|\{(?:[^{}]|\{[^{}]*\})*\})*(?:\}|$)';
+
 /// [text] with the credentials it says in running text (`token abc123`,
 /// `the password is hunter2`) replaced by [replacement], and the prose about
 /// credentials (`the token has expired`) kept.
@@ -38,11 +44,13 @@ const quotedValue =
 /// The rest of the clause, up to its punctuation or line break, is prose
 /// until a word looks like a value: one of six or more characters with both
 /// letters and digits (`password reset for abc123`), one with the padding
-/// of Base64, one [replacement] already took a part of, and words in quotes
-/// unless each is one of the [_plainWords] or they are a call (`load()`).
-/// After `is`, `was` or `equals` it is anything that is no plainly written
-/// word (`password for bob is p@ss`). What is [_technical] is left alone
-/// there.
+/// of Base64, and one [replacement] already took a part of. After `is`, `was`
+/// or `equals` it is anything that is no plainly written word (`password for
+/// bob is p@ss`). Words in quotes are often names, which say where it broke
+/// (`column refresh_token of relation "sessions"`): they go when one of them
+/// looks like a value, or when what stands before them leads to it
+/// ([_leadsToQuoted]: `changed to "hunter two"`) and not all of them are
+/// plain. What is [_technical] is left alone there.
 ///
 /// The credential word itself is kept. What the protocol's patterns match
 /// (`bearer …`, `token: …`) they redact, before or after this; so the start
@@ -52,12 +60,18 @@ String redactSpokenCredentials(String text, {required String replacement}) {
   final out = StringBuffer();
   var watch = _Watch.nothing;
   var previous = '';
+  // The last word of the clause that says a credential was changed or handed
+  // over, or else that it is for someone.
+  var verb = '';
   var at = 0;
   while (at < text.length) {
     if (watch == _Watch.nothing) {
       final next = _beforeSpace.allMatches(text, at).firstOrNull;
       if (next == null) break;
       out.write(text.substring(at, next.end));
+      final before = text.substring(max(at, next.start - 60), next.start);
+      verb = _changeBefore.firstMatch(before)?[1] ?? '';
+      previous = next[0]!;
       at = next.end;
       watch = _Watch.value;
     }
@@ -71,21 +85,41 @@ String redactSpokenCredentials(String text, {required String replacement}) {
       watch = _Watch.nothing;
       continue;
     }
-    final quoted = _quoted.matchAsPrefix(text, at);
+    final led = _leadsToQuoted(previous, verb);
+    final inQuotes =
+        _quoted.matchAsPrefix(text, at) ??
+        (watch == _Watch.value ? _map.matchAsPrefix(text, at) : null);
+    final quoted = inQuotes == null
+        ? _Quoted.words
+        : _readQuoted(inQuotes[0]!, watch, led: led);
     final health = _healthAssignment.matchAsPrefix(text, at);
-    final word = (quoted ?? health ?? _word.matchAsPrefix(text, at)!)[0]!;
-    final isValue =
-        (quoted != null && _isQuotedValue(word, watch)) ||
-        (health == null &&
-            (_isPartOfValue(word, replacement) || _isValue(word, watch)));
+    final word =
+        ((quoted == _Quoted.words ? null : inQuotes) ??
+        health ??
+        _word.matchAsPrefix(text, at)!)[0]!;
+    final isValue = switch (quoted) {
+      _Quoted.value => true,
+      _Quoted.name => false,
+      _Quoted.words =>
+        health == null &&
+            (_isPartOfValue(word, replacement) ||
+                _isValue(word, watch) ||
+                // A quote not closed on its line.
+                (led && _opensQuote.hasMatch(word))),
+    };
     out.write(isValue ? replacement : word);
-    watch = _endsInSpokenCredentialWord.hasMatch('$previous$word')
+    watch = _endsInSpokenCredentialWord.hasMatch('$previous $word')
         ? _Watch.value
         : isValue
         ? _Watch.clause
         : _watchAfter(word, watch);
-    // Only `API key` needs the word before it.
-    previous = word.toLowerCase().endsWith('api') ? 'api ' : '';
+    previous = word;
+    final core = _core(word);
+    if (_changed.contains(core) ||
+        _handedOver.contains(core) ||
+        verb.isEmpty && _belongsTo.contains(core)) {
+      verb = core;
+    }
     at += word.length;
   }
   out.write(text.substring(at));
@@ -114,17 +148,50 @@ bool _isPartOfValue(String word, String replacement) =>
     !_technical.hasMatch(word) &&
     word.replaceAll(replacement, '').contains(_letterOrDigit);
 
-/// Whether [quoted], words in quotes and what is attached to them, is taken
-/// for a credential where [watch] says it stands.
-bool _isQuotedValue(String quoted, _Watch watch) =>
-    watch == _Watch.value ||
-    !(_technical.hasMatch(quoted) ||
-        _quotedCall.hasMatch(quoted) ||
-        quoted
-            .replaceAll(_quoteMark, '')
-            .trim()
-            .split(_spaces)
-            .every(_isPlain));
+/// What words in quotes are read as.
+enum _Quoted {
+  /// The credential: they go together.
+  value,
+
+  /// One name or plain prose: they stay together.
+  name,
+
+  /// Prose, each word read on its own: a credential may stand among them.
+  words,
+}
+
+/// What [quoted], words in quotes and what is attached to them, is read as
+/// where [watch] says it stands; [led] is whether the word before it leads to
+/// it.
+_Quoted _readQuoted(String quoted, _Watch watch, {required bool led}) {
+  if (watch == _Watch.value) return _Quoted.value;
+  final words = quoted.replaceAll(_quoteMark, '').trim().split(_spaces);
+  if (_technical.hasMatch(quoted) ||
+      _quotedCall.hasMatch(quoted) ||
+      words.every(_isPlain)) {
+    return _Quoted.name;
+  }
+  return led ||
+          watch == _Watch.statement ||
+          words.any(
+            (word) => _looksLikeValue(word) && !_technical.hasMatch(word),
+          )
+      ? _Quoted.value
+      : _Quoted.words;
+}
+
+/// Whether words in quotes after [previous] are the credential the clause is
+/// about, by [verb], what the clause says was done with it: `provided "…"`,
+/// `set to "…"`, `given as "…"` and `for bob: "…"`, but not `failed: "…"` or
+/// `message: "…"`.
+bool _leadsToQuoted(String previous, String verb) {
+  final core = _core(previous);
+  return _handedOver.contains(core) ||
+      _changed.contains(core) ||
+      (_changed.contains(verb) && _changeLinks.contains(core)) ||
+      (verb.isNotEmpty && _asLinks.contains(core)) ||
+      (verb.isNotEmpty && previous.endsWith(':') && !_isPlain(previous));
+}
 
 /// Whether [word] is taken for a credential where [watch] says it stands.
 bool _isValue(String word, _Watch watch) => switch (watch) {
@@ -148,6 +215,8 @@ _Watch _watchAfter(String word, _Watch watch) {
       !word.endsWith(',')) {
     return _Watch.value;
   }
+  // `is now "…"`.
+  if (watch == _Watch.statement && _leadsToValue.contains(core)) return watch;
   if (word.endsWith(':') && _handedOver.contains(core)) return _Watch.value;
   return _states.contains(core) ? _Watch.statement : _Watch.clause;
 }
@@ -200,6 +269,8 @@ final _quoted = RegExp(
   '\\(*$quotedValue(?:(?!$credentialWordAhead)\\S)*',
   caseSensitive: false,
 );
+final _map = RegExp('$mapValue\\S*');
+final _opensQuote = RegExp(r'''^[(\\]*["'`]''');
 final _quoteMark = RegExp(r'''[\\"'`]''');
 final _healthKey = '\\b${PrivacyPatterns.healthMeasure}\\s*[:=]';
 final _healthAssignment = RegExp('\\W*$_healthKey\\S*', caseSensitive: false);
@@ -239,10 +310,11 @@ final _endsClause = RegExp(r'''(?:^|[^.])[.;!?]["'`”’)\]]*$''');
 
 /// What mixes letters and digits, or signs, and is no credential: a source
 /// location, a URL (an assignment and a login in it are redacted on their
-/// own), a time of day, an error code of 32 bits (`0x80090030`) and an Apple
-/// device model (`iPhone15,2`).
+/// own), a time of day, an error code of 32 bits (`0x80090030`), an Apple
+/// device model (`iPhone15,2`) and the path of a versioned API
+/// (`/v1/session`).
 final _technical = RegExp(
-  r'''^["'`(\[<]*(?:https?://\S+|[\w./:+-]+\.(?:dart|kt|java|swift|js)(?::\d+){0,2}|\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?Z?|0x[0-9A-Fa-f]{1,8}|(?:iPhone|iPad|iPod|Watch|AppleTV|Mac[A-Za-z]{0,10})\d{1,2},\d{1,2})["'`)\]>.,:;!?]*$''',
+  r'''^["'`(\[<]*(?:https?://\S+|[\w./:+-]+\.(?:dart|kt|java|swift|js)(?::\d+){0,2}|\d\d:\d\d(?::\d\d(?:\.\d{1,6})?)?Z?|0x[0-9A-Fa-f]{1,8}|(?:iPhone|iPad|iPod|Watch|AppleTV|Mac[A-Za-z]{0,10})\d{1,2},\d{1,2}|/v\d{1,2}(?:/[a-z_-]+)+)["'`)\]>.,:;!?]*$''',
 );
 
 /// A call in quotes, as a text about code writes one.
@@ -279,6 +351,89 @@ const _handedOver = {
   'gebruikt', 'gegeven', 'ingevoerd', 'ontvangen',
 };
 
+/// The words that say a credential was changed. The value follows, or stands
+/// after one of the [_changeLinks]: `set "…"`, `changed from "…" to "…"`.
+const _changed = {
+  // English.
+  'change', 'changed', 'changing', 'replaced', 'reset', 'rotated', 'set',
+  'setting', 'updated',
+  // Dutch.
+  'gewijzigd', 'ingesteld', 'veranderd',
+};
+const _changeLinks = {'from', 'into', 'naar', 'op', 'to', 'with'};
+
+/// What stands between a credential and its value after a word that says it was
+/// changed or handed over: `given as "…"`.
+const _asLinks = {'als', 'as'};
+
+/// The words before the one a credential is for, in English and Dutch:
+/// `password for bob: "…"`.
+const _belongsTo = {'for', 'voor'};
+
+/// One of [_changed] before the credential word in its clause:
+/// `set the password to "…"`.
+final _changeBefore = RegExp('\\b(${_changed.join('|')})\\b[^.;!?\\r\\n]*\$');
+
+/// What prose says of a credential besides [_states]: what it does and what
+/// became of it.
+const _saidOfIt = {
+  // Auxiliaries, their negations without the apostrophe.
+  'arent', 'been', 'being', 'can', 'cannot', 'cant', 'could', 'couldnt', 'did',
+  'didnt', 'do', 'does', 'doesnt', 'dont', 'had', 'hadnt', 'has', 'hasnt',
+  'have', 'havent', 'having', 'isnt', 'may', 'might', 'must', 'mustnt', 'need',
+  'needed', 'needs', 'shall', 'should', 'shouldnt', 'wasnt', 'werent', 'will',
+  'wont', 'would', 'wouldnt',
+  // What became of it.
+  'accepted', 'available', 'bad', 'blank', 'blocked', 'cached', 'canceled',
+  'cancelled', 'changed', 'checked', 'cleared', 'closed', 'completed',
+  'configured', 'copied', 'correct', 'corrupt', 'corrupted', 'created',
+  'decoded', 'decrypted', 'deleted', 'denied', 'disabled', 'empty', 'enabled',
+  'encoded',
+  'encrypted',
+  'entered',
+  'expire',
+  'expired',
+  'expires',
+  'expiring',
+  'failed',
+  'failing', 'fails', 'false', 'fetched', 'found', 'generated', 'given',
+  'ignored', 'inactive', 'incorrect', 'invalid', 'invalidated', 'issued',
+  'loaded', 'loading', 'locked', 'lost', 'malformed', 'matched', 'matches',
+  'missing', 'nil', 'non-null', 'null', 'obtained', 'parsed', 'passed',
+  'pending', 'present', 'provided', 'ready', 'received', 'refreshed', 'refused',
+  'registered', 'rejected', 'removed', 'renewed', 'replaced', 'requested',
+  'required', 'requires', 'reset', 'resolved', 'retrieved', 'returned',
+  'returns', 'revoked', 'rotated', 'saved', 'sent', 'set', 'signed', 'skipped',
+  'stale', 'started', 'stopped', 'stored', 'succeeded', 'successful',
+  'successfully',
+  'supplied',
+  'threw',
+  'thrown',
+  'throws',
+  'true',
+  'unauthorized',
+  'unavailable', 'undefined', 'unexpected', 'unknown', 'unregistered', 'unset',
+  'unsupported', 'unverified', 'updated', 'used', 'uses', 'valid', 'validated',
+  'verified', 'wrong',
+};
+
+/// The whitespace before prose about a credential and its first words: the
+/// bare name of one and what prose says of it (`password is …`, `token
+/// expired`), or on a new line any of the [_plainWords] (`password for …`).
+/// After `token:` that is no value, but a new sentence. A longer word before
+/// it (`SuperSecret is …`) can be the value.
+final credentialStatement =
+    '(?:\\s*$_bareName\\s+$_saying|\\s*[\\r\\n]\\s*$_bareName\\s+$plainWord)';
+final _bareName = '(?:${PrivacyPatterns.credentialKey}|api\\s+key)';
+final _saying =
+    '(?:${{..._states, ..._saidOfIt}.map(_spelled).join('|')})(?![\\w-])';
+
+/// One of the [_plainWords] as a whole, and what may stand after it in prose.
+final plainWord = '(?:${_plainWords.map(_spelled).join('|')})(?![^\\s.,;:!?)])';
+
+/// [word] of a word list as a text may spell it: `doesnt`, `doesn't`.
+String _spelled(String word) => word.replaceFirst(RegExp(r'nt$'), "n['’]?t");
+
 /// The words prose about a credential puts where its value could stand:
 /// grammar, what became of a credential and what belongs to one. A closed
 /// list, for what is not in it is redacted there. A word known as a default
@@ -297,40 +452,36 @@ const _plainWords = {
   'then', 'there', 'these', 'they', 'this', 'those', 'to', 'too', 'under',
   'until', 'up', 'via', 'we', 'when', 'where', 'which', 'while', 'who', 'whose',
   'with', 'within', 'without', 'yet', 'you', 'your',
-  // Auxiliaries, their negations without the apostrophe.
-  'arent', 'been', 'being', 'can', 'cannot', 'cant', 'could', 'couldnt', 'did',
-  'didnt', 'do', 'does', 'doesnt', 'dont', 'had', 'hadnt', 'has', 'hasnt',
-  'have', 'havent', 'having', 'isnt', 'may', 'might', 'must', 'mustnt', 'need',
-  'needed', 'needs', 'shall', 'should', 'shouldnt', 'wasnt', 'werent', 'will',
-  'wont', 'would', 'wouldnt',
-  // What became of it.
-  'accepted', 'available', 'bad', 'blank', 'blocked', 'cached', 'canceled',
-  'cancelled', 'changed', 'checked', 'cleared', 'closed', 'completed',
-  'configured', 'copied', 'correct', 'corrupt', 'corrupted', 'created',
-  'decoded', 'decrypted', 'deleted', 'denied', 'disabled', 'empty', 'enabled',
-  'encoded', 'encrypted', 'expire', 'expired', 'expires', 'expiring', 'failed',
-  'failing', 'fails', 'false', 'fetched', 'found', 'generated', 'given',
-  'ignored', 'inactive', 'incorrect', 'invalid', 'invalidated', 'issued',
-  'loaded', 'loading', 'locked', 'lost', 'malformed', 'matched', 'matches',
-  'missing', 'nil', 'non-null', 'null', 'obtained', 'parsed', 'passed',
-  'pending', 'present', 'provided', 'ready', 'received', 'refreshed', 'refused',
-  'registered', 'rejected', 'removed', 'renewed', 'replaced', 'requested',
-  'required', 'requires', 'reset', 'resolved', 'retrieved', 'returned',
-  'returns', 'revoked', 'rotated', 'saved', 'sent', 'set', 'signed', 'skipped',
-  'stale', 'started', 'stopped', 'stored', 'succeeded', 'successful',
-  'successfully', 'threw', 'thrown', 'throws', 'true', 'unauthorized',
-  'unavailable', 'undefined', 'unexpected', 'unknown', 'unregistered', 'unset',
-  'unsupported', 'unverified', 'updated', 'used', 'uses', 'valid', 'validated',
-  'verified', 'wrong',
+  ..._saidOfIt,
   // What belongs to it.
-  'argument', 'attempt', 'attempts', 'audience', 'callback', 'claim', 'claims',
+  'argument',
+  'attempt',
+  'attempts',
+  'audience',
+  'authentication',
+  'callback',
+  'claim',
+  'claims',
   'count', 'creation', 'decoding', 'deletion', 'endpoint', 'error', 'errors',
   'exception', 'exchange', 'expiration', 'expiry', 'failure', 'flow', 'format',
-  'generation', 'issuer', 'length', 'lifetime', 'mismatch', 'parameter',
+  'generation',
+  'issuer',
+  'length',
+  'lifetime',
+  'mismatch',
+  'parameter',
+  'payload',
   'parsing', 'property', 'provider', 'refresh', 'registration', 'removal',
   'renewal', 'request', 'requests', 'response', 'result', 'retrieval',
   'revocation', 'rotation', 'scope', 'scopes', 'size', 'status', 'storage',
-  'sync', 'timeout', 'tokens', 'type', 'update', 'validation', 'verification',
+  'sync',
+  'timeout',
+  'tokens',
+  'type',
+  'unsubscribe',
+  'update',
+  'validation',
+  'verification',
   // Dutch.
   'aan', 'al', 'als', 'beschikbaar', 'bij', 'dat', 'de', 'die', 'een', 'en',
   'fout', 'geen', 'gevonden', 'geweigerd', 'gewijzigd', 'heeft', 'het',

@@ -94,7 +94,14 @@ before 0.11.0 is meant for release use.
   its spaces, one under a key in quotes (`{"password":"hunter2"}`) and one after
   `API key` as two words. Of `token abc123` the word `token` is kept. The
   login in a URL goes too (`postgres://user:password@host`), and so does what
-  follows `Incorrect API key provided:`.
+  follows `Incorrect API key provided:`, the second credential of `Invalid
+  token: password is hunter2` and a whole map under such a key
+  (`"password": {"value": "hunter2"}`).
+- Names in quotes stay in a message about a credential (`column refresh_token
+  of relation "sessions" does not exist`, `API key missing for flavor
+  'staging'`): words in quotes go only right after the credential word, where
+  something leads to them (`password set to "hunter two"`), or when they look
+  like a value.
 - A text that ends in a credential word keeps it, with a full stop after it
   (`deleteDeviceToken` → `deleteDeviceToken.`), where it became `[REDACTED]`.
   A breadcrumb's action, category or detail, a dependency's name or code and a

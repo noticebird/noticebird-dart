@@ -395,13 +395,15 @@ const _redacted = '[REDACTED]';
 /// protocol's patterns on purpose. They run first, so a value goes with its
 /// scheme or its quotes.
 final _credentialPatterns = _expressions([
-  '$spokenCredentialWord\\s*$_assigns\\s*$_assigned',
+  '$spokenCredentialWord\\s*$_assigns$_assigned',
   // An assignment to a word in quotes, as JSON writes one. A word after the
-  // colon is prose unless the entry ends with it (`{"token": abc}`) or it
-  // is a key itself: `no value for "token": check the settings`.
-  '$spokenCredentialWord$_quotes\\s*$_assigns\\s*'
-      '(?=[^\\sA-Za-z>]|[^\\s,}]{1,200}[,}]|'
-      '$_upToAssignment*$_assignment)$_assigned',
+  // colon is prose (`no value for "token": check the settings`) unless it is
+  // a key itself or ends its entry: with a comma, a brace, the end of a line
+  // or what a cut left out.
+  '$spokenCredentialWord$_quotes\\s*$_assigns'
+      '(?=\\s*(?:[^\\sA-Za-z>]|$_upToAssignment*$_assignment|'
+      '[^\\s,}]+(?:\\s*[,}]|\\s+$_cutOff)|'
+      '(?!$plainWord)\\S+[ \\t]*(?:[\\r\\n]|\$)))$_assigned',
   // The login in a URL: `postgres://user:password@host`.
   '$_login(?=@)',
 ]);
@@ -450,8 +452,11 @@ final _whitespace = RegExp(r'\s');
 
 /// The login of a URL. A password may hold a slash that should have been
 /// encoded; a port before one is no password. That part has a longest length,
-/// for a run of URLs without spaces is read from each of them.
-const _login = r'(?<=://)(?:[^\s/]+|[^\s/:@]*:(?!\d+[/?#])[^\s@]{1,200})';
+/// for a run of URLs without spaces is read from each of them. A host with a
+/// query is none (`https://api.example.com?email=@x`).
+const _login =
+    r'(?<=://)(?![\w-]+(?:\.[\w-]+)+(?::\d+)?\?[\w.%-]+=)'
+    r'(?:[^\s/]+|[^\s/:@]*:(?!\d+[/?#])[^\s@]{1,200})';
 
 /// The quotes that close a key, escaped or not.
 const _quotes = r"""[\\"'`]+""";
@@ -468,8 +473,9 @@ final _assignment = '$spokenCredentialWord(?:$_quotes)?\\s*$_assigns';
 final _keyInQuotes =
     '$quotedValue(?<=$spokenCredentialWord$_quotes)\\s*$_assigns';
 
-/// Characters of one word up to the next [_assignment] in it.
-final _upToAssignment = '(?:(?!$_assignment)\\S)';
+/// Characters of one word up to the next [_assignment] in it, or up to the
+/// next part of a list that names a credential (`abc,token def`).
+final _upToAssignment = '(?:(?!$_assignment|[,;&]$credentialWordAhead)\\S)';
 
 /// An assigned credential: what stands before its value, and the value,
 /// whole when it is in quotes or a health value, or the end of the text,
@@ -479,17 +485,27 @@ final _upToAssignment = '(?:(?!$_assignment)\\S)';
 /// end in a credential word (`Bearer token …`) and other keys
 /// (`token: password: …`). A key with a value of its own is never the value,
 /// nor a part of it, so one that has none does not take the next key for it
-/// (`Authorization: Basic`, a line break, `password: …`).
+/// (`Authorization: Basic`, a line break, `password: …`). It ends before prose
+/// about another credential ([credentialStatement]: `token: password is …`),
+/// which [redactSpokenCredentials] reads. Prose after a longer word
+/// (`token: refresh_token is …`) goes with it, up to the value.
 ///
 /// There is one way to read a text by this, and it always ends in a value or
 /// at the end, so its time stays in proportion to the text.
 final _assigned =
-    '(?:$_upToAssignment*$_assignment\\s*|$_keyInQuotes\\s*|'
-    '$authorizationScheme\\s+|'
-    '$_upToAssignment*$spokenCredentialWord\\s+)*'
-    '(?:$quotedValue(?:(?!$credentialWordAhead)$_upToAssignment)*|'
+    '(?:(?!$credentialStatement)\\s*'
+    '(?:$_upToAssignment*$_assignment|$_keyInQuotes|'
+    '$authorizationScheme(?=\\s)|'
+    '$_upToAssignment*$spokenCredentialWord(?=\\s)'
+    '(?:\\s+(?!$_upToAssignment*$spokenCredentialWord)$plainWord(?=\\s))*))*'
+    '(?:(?=$credentialStatement)|'
+    '\\s*(?:(?:$quotedValue|$mapValue)'
+    '(?:(?!$credentialWordAhead)$_upToAssignment)*|'
     '\\W*$_healthValue$_upToAssignment*|'
-    '$_upToAssignment+|\$)';
+    '$_upToAssignment+|[,;&]|\$))';
+
+/// What stands at the end of a text for all a cut left out ([_startOf]).
+const _cutOff = r'(?:\[REDACTED\]|redacted)$';
 
 /// A health value up to the next separator.
 final _healthValue =

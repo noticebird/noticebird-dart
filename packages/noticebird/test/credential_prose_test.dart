@@ -54,6 +54,32 @@ void main() {
       'token rejected ("not found")',
       'the token of http://a.nl:8080/@bob',
       'token refused by HTTP/1.1 at 10:05:12Z, 0x80090030 on iPhone15,2',
+      // Names in quotes say where it broke.
+      "token refresh failed: type 'Null' is not a subtype of type 'String' in "
+          'type cast',
+      'column refresh_token of relation "sessions" does not exist',
+      'null value in column "token" of relation "devices" violates not-null '
+          'constraint',
+      "Could not find the 'push_token' column of 'devices' in the schema cache",
+      'Token refresh failed in AuthBloc (state "Authenticated")',
+      'Password reset failed in ResetPasswordCubit (status "submitting")',
+      "API key missing for flavor 'staging'",
+      'password authentication failed for user "postgres" (SQLSTATE 28P01)',
+      "Bad state: Cannot add token after calling close in 'SessionCubit'",
+      "NoSuchMethodError: The getter 'token' was called on null.",
+      "LateInitializationError: Field '_token' has not been initialized.",
+      'Secret not found for key "stripe" in vault "production"',
+      'ID token missing for audience "web-client", null, null',
+      'OAuth2Exception: refresh token rejected by "accounts"',
+      'token received from "sessions"',
+      'token refresh failed, message: "No host specified in URI"',
+      'FormatException: Invalid base64url string in token payload',
+      'Token expired at /v1/session',
+      '[firebase_auth/wrong-password] The password is invalid or the user does '
+          'not have a password.',
+      '[firebase_auth/id-token-revoked] The Firebase ID token has been revoked.',
+      'JWT expired; unable to verify signature, token has invalid claims',
+      'https://api.example.com?email=@x refused the token of the user',
       'token is niet beschikbaar',
       'het token ontbreekt',
       'de password reset is mislukt',
@@ -134,6 +160,97 @@ void main() {
       ('postgres://bob:hun/ter@db/x', 'postgres://[REDACTED]@db/x'),
       ('password: "x, "token is abc123', '[REDACTED]token is [REDACTED]'),
       ('password manager', 'password [REDACTED]'),
+      // What leads to words in quotes makes them the value.
+      ('password provided "hunter"', 'password provided [REDACTED]'),
+      ('password provided: "hunter two"', 'password provided: [REDACTED]'),
+      ('password for bob is "hunter two"', 'password for bob is [REDACTED]'),
+      ('password for bob: "hunter two"', 'password for bob: [REDACTED]'),
+      ('password changed to: "hunter"', 'password changed to: [REDACTED]'),
+      (
+        'password changed from "hunter two" to "hunter three"',
+        'password changed from [REDACTED] to [REDACTED]',
+      ),
+      (
+        'password set by the admin to "hunter"',
+        'password set by the admin to [REDACTED]',
+      ),
+      (
+        'password for bob is now "hunter two"',
+        'password for bob is now [REDACTED]',
+      ),
+      // A quote that is not closed on its line.
+      ("password set to 'hunter\nnext", 'password set to [REDACTED]\nnext'),
+      (
+        'password: abc,token supplied "hunter two"',
+        '[REDACTED],token supplied [REDACTED]',
+      ),
+      ('password given as "hunter two"', 'password given as [REDACTED]'),
+      ('set the password to "hunter"', 'set the password to [REDACTED]'),
+      (
+        'wachtwoord: password gewijzigd naar "hunter"',
+        'wachtwoord: password gewijzigd naar [REDACTED]',
+      ),
+      // Words in quotes that stay are read like any other.
+      (
+        'token refresh failed: "the password is hunter" in AuthBloc',
+        'token refresh failed: "the password is [REDACTED] in AuthBloc',
+      ),
+      (
+        'token refused, server said: \'no password hunter\'',
+        'token refused, server said: \'no password [REDACTED]',
+      ),
+      (
+        'token refresh failed "with secret hunter, retry"',
+        'token refresh failed "with secret [REDACTED] retry"',
+      ),
+      ('token refused for "abc123def"', 'token refused for [REDACTED]'),
+      // An assignment to prose about another credential ends before it.
+      (
+        'Invalid token: password is hunter2',
+        'Invalid [REDACTED] password is [REDACTED]',
+      ),
+      (
+        'Authorization: Basic\nPassword is hunter2',
+        '[REDACTED]\nPassword is [REDACTED]',
+      ),
+      (
+        'Authorization: Basic\npassword for bob is "hunter two"',
+        '[REDACTED]\npassword for bob is [REDACTED]',
+      ),
+      (
+        'authorization: Bearer token is abc123',
+        '[REDACTED] token is [REDACTED]',
+      ),
+      ('token: secret expired abc123', '[REDACTED] secret expired [REDACTED]'),
+      (
+        'invalid token: token is expired by 5m',
+        'invalid [REDACTED] token is expired by 5m',
+      ),
+      // A value that ends in a credential word is no prose, nor is one before
+      // a word that says nothing of it.
+      ('password: SuperSecret is wrong', '[REDACTED]'),
+      ('token: refresh_token is abc123', '[REDACTED]'),
+      ('password: secret and more', '[REDACTED]'),
+      // An entry of a map under a key in quotes, its value without them.
+      ('{"password": hunter }', '{"[REDACTED] }'),
+      ('{"password": hunter\n}', '{"[REDACTED]\n}'),
+      ('{"password": hunter , "a": 1}', '{"[REDACTED] , "a": 1}'),
+      ('"password": hunter\n"x": 1', '"[REDACTED]\n"x": 1'),
+      ('{"password": ${'hunter' * 50}}', '{"[REDACTED]'),
+      ('{"password": zq![REDACTED]', '{"[REDACTED]'),
+      ('{"password": hunter [REDACTED]', '{"[REDACTED] [REDACTED]'),
+      // A map under a key goes whole.
+      ('{"password": {"value": "hunter"}, "a": 1}', '{"[REDACTED] "a": 1}'),
+      (
+        '{\n  "password": {\n    "value": "hunter two"\n  }\n}',
+        '{\n  "[REDACTED]\n}',
+      ),
+      (
+        '{password: {old: {v: hunter}, new: hunter two}, a: 1}',
+        '{[REDACTED] a: 1}',
+      ),
+      ('{"token": {"value": "hunter two', '{"[REDACTED]'),
+      ('password {"value": "hunter two"} failed', 'password [REDACTED] failed'),
       ('api key is:glucose: 5.4 mmol', 'api key [REDACTED]'),
       ('password: "x, my token": "abc123 def" y', '[REDACTED] y'),
       ('token=abc and more', '[REDACTED] and more'),
