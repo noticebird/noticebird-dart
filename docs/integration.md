@@ -838,13 +838,29 @@ is dropped even when a later release run delivers it.
   an exception's own message goes through the sanitizer. Under
   `regulatedStrict` the message is the type.
 - The **crashed run's** app, platform, session, route and trail — not the
-  current run's; the app may have been updated since. A report that matches
-  no known build is dropped rather than filed under the wrong release.
+  current run's; the app may have been updated since. A report with a process
+  id (iOS 17 and later, Android) belongs to the run with that id; when the
+  device no longer knows that run, the event goes without a route and a trail.
+  A report that matches no known build is dropped rather than filed under the
+  wrong release.
 - The **trail of the whole run**: also the steps an earlier event of that run
   carried, up to at most 500 ms before the end, a run stuck in an endless loop
   included. At most 50 steps and 10 KiB: the last two steps of each of the ten
   actions seen last come first, then the newest steps, so one state holder that
   keeps emitting never pushes out the last state of the others.
+- **When it happened**: on Android the time of the crash. MetricKit (iOS)
+  dates a report by the start of the period it covers, which can lie before
+  the crash and before the run itself: such an event says
+  `occurredAtEstimated`. `lastAliveAt` is the last moment the run is known to
+  have lived: when the SDK last wrote down its state (at a step, a change of
+  route or a change between foreground and background), or its start. An app
+  that did nothing for a while may have lived longer. It is absent when the
+  crashed run is not known.
+- **Why it ended**, for a crash on iOS: `termination` says whether the system
+  gave a reason and whether the SDK could read its code (`recognized`, with
+  the `terminationCode`; `unrecognized`; `missing`), and names the reason's
+  namespace (`FRONTBOARD`, `SIGNAL`). The reason's own text stays on the device.
+  A report an SDK before 0.11.0 stored has no `termination`.
 - `native`: kind, source, Mach exception, signal, codes, and the crashed
   thread's frames as image offsets with each image's file name, debug id,
   architecture and in-app flag. No absolute addresses, registers, other

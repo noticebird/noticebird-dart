@@ -411,6 +411,49 @@ void main() {
     expect(written['breadcrumbs'], [_crumb(1).toJson()]);
   });
 
+  test('an engine file noticebird_native 0.10.1 wrote keeps its trail and '
+      'says when the run last lived', () {
+    writeRun('run-old', startedAtMs: 1790323200000);
+    File('${root.path}/runs/run-old/engine-e0.json').writeAsStringSync(
+      '{"version":1,"sessionId":"run_0000000000000000",'
+      '"app":{"name":"test-app","version":"1.4.0","build":"140",'
+      '"release":"test-app@1.4.0+140"},'
+      '"platform":{"name":"ios","osVersion":"26.5.2",'
+      '"deviceClass":"mobile"},"delivers":true,"routeTemplate":"/home",'
+      '"foreground":true,"breadcrumbs":[{"at":"2026-09-25T08:39:59.000Z",'
+      '"message":"Opened page","action":"route.push",'
+      '"category":"navigation","details":{"route":"/home"}}],'
+      '"breadcrumbDrops":{"detailsDropped":1,"stepsDropped":0},'
+      '"updatedAtMs":1790325600000}',
+    );
+
+    final run = readRunLedger(
+      root,
+      currentRunId: 'x',
+      includeDebugBuilds: false,
+    ).single;
+    expect(run.engines.single.breadcrumbs.single.action, 'route.push');
+    expect(run.engines.single.updatedAt, DateTime.utc(2026, 9, 25, 8, 40));
+    expect(run.lastAliveAt, DateTime.utc(2026, 9, 25, 8, 40));
+  });
+
+  test('an updatedAtMs that is no time costs only itself', () {
+    writeRun('run-old', startedAtMs: 1000);
+    ledger(runId: 'run-old').recordStart();
+    final file = File('${root.path}/runs/run-old/engine-e1.json');
+    final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+    for (final value in [null, '1790325600000', 1.5, -1, 9007199254740992]) {
+      file.writeAsStringSync(jsonEncode({...json, 'updatedAtMs': value}));
+      final run = readRunLedger(
+        root,
+        currentRunId: 'x',
+        includeDebugBuilds: false,
+      ).single;
+      expect(run.engines.single.updatedAt, isNull, reason: '$value');
+      expect(run.lastAliveAt, run.startedAt, reason: '$value');
+    }
+  });
+
   test('no ledger directory yet reads as no runs', () {
     expect(
       readRunLedger(root, currentRunId: 'x', includeDebugBuilds: false),

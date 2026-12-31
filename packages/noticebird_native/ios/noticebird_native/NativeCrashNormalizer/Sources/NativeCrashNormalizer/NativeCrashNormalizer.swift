@@ -107,6 +107,7 @@ public enum NativeCrashNormalizer {
         if fields.terminationCode == DarwinTables.watchdogTerminationCode {
             fields.kind = .watchdogKill
         }
+        fields.termination = termination(document, reason: metaData["terminationReason"], code: fields.terminationCode)
         // iOS 17+. Read where the metadata keeps it, and beside it.
         let reason = document.object(metaData["objectiveCexceptionReason"])
             ?? document.object(root["objectiveCexceptionReason"])
@@ -117,6 +118,24 @@ public enum NativeCrashNormalizer {
                 fields.exceptionMessage = document.string(reason["composedMessage"]).flatMap(Sanitize.exceptionMessage)
             }
         }
+    }
+
+    /// What the report says of the reason the process was ended, given the
+    /// [code] read from it. A [reason] of another type than text is one that
+    /// was not understood, not a missing one.
+    private static func termination(
+        _ document: JSONDocument,
+        reason: Int?,
+        code: String?
+    ) -> NativeCrashRecord.Termination {
+        let state: NativeCrashRecord.Termination.State
+        switch reason.flatMap(document.node) {
+        case nil, .null?, .string("")?:
+            state = .missing
+        default:
+            state = code == nil ? .unrecognized : .recognized
+        }
+        return .init(state: state, namespace: document.string(reason).flatMap(Sanitize.terminationNamespace))
     }
 
     /// A non-negative, finite measurement rounded to an integer and capped at
@@ -357,6 +376,18 @@ enum Sanitize {
               let value = UInt64(digits, radix: hex ? 16 : 10)
         else { return nil }
         return "0x" + String(value, radix: 16)
+    }
+
+    /// The namespace of a termination reason (`Namespace FRONTBOARD, Code
+    /// 0x8badf00d`), or nil when the reason does not start with one or the
+    /// word does not fit the contract's pattern. Only at the start: what
+    /// follows is free text, which may name anything.
+    static func terminationNamespace(_ reason: String) -> String? {
+        let marker = "Namespace "
+        guard reason.hasPrefix(marker) else { return nil }
+        let word = reason.dropFirst(marker.count).prefix { $0 != "," && !$0.isWhitespace }
+        let namespace = String(word)
+        return Pattern.namespace(namespace) ? namespace : nil
     }
 
     private static func isHexDigit(_ byte: UInt8) -> Bool {

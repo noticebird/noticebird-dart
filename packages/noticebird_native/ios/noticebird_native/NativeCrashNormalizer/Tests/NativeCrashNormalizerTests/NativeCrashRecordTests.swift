@@ -61,6 +61,47 @@ final class NativeCrashRecordTests: XCTestCase {
         XCTAssertNil(NativeCrashRecord(json: .array([])))
     }
 
+    func testAnInvalidTerminationCostsOnlyItself() throws {
+        let record = try XCTUnwrap(NativeCrashRecord(fields: sampleFields()))
+        let object = try XCTUnwrap(record.json.objectValue)
+        func decoded(_ termination: JSONValue, _ change: (inout [String: JSONValue]) -> Void = { _ in }) throws -> NativeCrashRecord.Termination? {
+            var copy = object
+            copy["termination"] = termination
+            change(&copy)
+            let decoded = try XCTUnwrap(NativeCrashRecord(json: .object(copy)), "the record is kept")
+            XCTAssertEqual(decoded.recordId, record.recordId)
+            return decoded.fields.termination
+        }
+        XCTAssertEqual(
+            try decoded(.object(["state": .string("unrecognized"), "namespace": .string("SIGNAL")])),
+            .init(state: .unrecognized, namespace: "SIGNAL")
+        )
+        for namespace: JSONValue in [.string("signal"), .string(""), .integer(9)] {
+            XCTAssertEqual(
+                try decoded(.object(["state": .string("missing"), "namespace": namespace])),
+                .init(state: .missing),
+                "without the namespace"
+            )
+        }
+        XCTAssertNil(try decoded(.null))
+        XCTAssertNil(try decoded(.string("missing")))
+        XCTAssertNil(try decoded(.object([:])))
+        XCTAssertNil(try decoded(.object(["state": .string("unknown")])))
+        XCTAssertNil(try decoded(.object(["state": .string("recognized")])), "recognized without a code")
+        XCTAssertNil(try decoded(.object(["state": .string("missing")])) { $0["terminationCode"] = .string("0xb") })
+        XCTAssertNil(try decoded(.object(["state": .string("missing")])) { $0["kind"] = .string("hang") })
+        XCTAssertNil(try decoded(.object(["state": .string("missing")])) { $0["source"] = .string("exitInfo") })
+    }
+
+    /// The Apple sample's record as 0.10.1 wrote it to the inbox.
+    func testARecordOfAnEarlierVersionIsReadWithoutATermination() throws {
+        let stored = #"{"appBuild":"1","appVersion":"1.0","code":"0x0","frames":[{"image":0,"offset":123},{"image":1,"offset":123}],"images":[{"arch":"arm64e","debugId":"70b89f2716343580a69557cdb41d7743","inApp":false,"name":"testBinaryName"},{"arch":"arm64e","debugId":"77a62f2e821230f384c1e8497440acf8","inApp":false,"name":"testBinaryName"}],"kind":"crash","machException":"EXC_BAD_ACCESS","occurredAtMs":1790344248000,"recordId":"47a1ffaaa26b196be4ab650b1776ec29a87cc2ebdc69a6d3c4e2ce751e2243d5","recordVersion":1,"signal":"SIGSEGV","source":"metricKit","terminationCode":"0xb"}"#
+        let record = try XCTUnwrap(NativeCrashRecord(json: try XCTUnwrap(JSONValue(parsing: Data(stored.utf8)))))
+        XCTAssertEqual(record.fields.terminationCode, "0xb")
+        XCTAssertNil(record.fields.termination)
+        XCTAssertEqual(record.json.canonicalJSON, stored)
+    }
+
     func testStrippingTheMessageKeepsTheIdItWasCreatedWith() throws {
         var fields = sampleFields()
         fields.exceptionClass = "NSRangeException"
@@ -93,6 +134,8 @@ final class NativeCrashRecordTests: XCTestCase {
         invalid({ $0.exceptionMessage = String(repeating: "x", count: 1025) }, "message beyond 1024")
         invalid({ $0.exceptionMessage = "" }, "empty message")
         invalid({ $0.exceptionClass = "Foo Bar" }, "exception class pattern")
+        invalid({ $0.termination = .init(state: .recognized) }, "recognized without a code")
+        invalid({ $0.termination = .init(state: .missing, namespace: "a b") }, "namespace pattern")
         invalid({ $0.runId = "ABC" }, "run id pattern")
         invalid({ $0.occurredAtMs = -1 }, "negative time")
         invalid({ $0.frames.append(.init(symbol: "a", line: 0)) }, "line below 1")

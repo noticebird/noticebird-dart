@@ -721,7 +721,13 @@ await NoticebirdFlutter.start(
   keeps the report; the next launch reads it.
 - **The event is the crashed run's**: its app, platform, session, route and trail from the
   run ledger, never the current run's. Unmatched build → dropped. Debug-build runs →
-  dropped unless `includeDebugBuilds`.
+  dropped unless `includeDebugBuilds`. A report whose process id no known run has goes
+  without a route and a trail.
+- **Time and reason**: an iOS report's `occurredAt` is the start of the period MetricKit
+  covers, not the crash (`native.occurredAtEstimated`); read `native.lastAliveAt`, the last
+  moment the run is known to have lived, beside it. `native.termination` (iOS crashes) says
+  whether the system's reason was `recognized` (with `terminationCode`), `unrecognized` or
+  `missing`, with its namespace, never its text; absent on a report stored before 0.11.0.
 - **One crash, one event**: the event id derives from the report; a resend is a replay.
   Native reports skip the deduplication window, are capped at 10 per batch, leave the live
   trail alone, and `shouldCapture` sees the `NativeCrashRecord`. While crash uploads are
@@ -801,4 +807,4 @@ Native capture: implement `NativeCrashCollector` with a fake that emits
 | Feedback is `FeedbackRejected(noStore)` offline | No feedback store: on the web, under `regulatedStrict` or in a `background` start without one of your own. |
 | Feedback is `FeedbackRejected(strictProject)` | The project is `regulatedStrict` and the client's config is not: configure the same profile. |
 | Native crashes never arrive | No `nativeCrashes` at the UI start (or a client built without the start that never calls `reportNativeCrashes()`), crash uploads are off, it is a debug build without `includeDebugBuilds`, or the crash was on iOS 14 / below Android API 30 (JVM crashes excepted). |
-| A native crash arrives with no trail | Under `regulatedStrict` none is persisted; otherwise the run recorded no step before its last 500 ms, or died before Dart started. |
+| A native crash arrives with no trail | Under `regulatedStrict` none is persisted; otherwise the run recorded no step before its last 500 ms, died before Dart started, or is no longer among the last five runs the device keeps. |

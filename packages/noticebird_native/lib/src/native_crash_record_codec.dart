@@ -36,10 +36,14 @@ final _exceptionClassPattern = RegExp(r'^[A-Za-z0-9_$.]{1,160}$');
 /// The enumerated fields, images and frames are checked by the protocol's
 /// own [NativeCrashInfo.check], so a record that decodes here builds a valid
 /// event.
+///
+/// Only `termination` never rejects the record: one that does not read is
+/// left out, and the core leaves out one the protocol refuses.
 NativeCrashRecord? decodeNativeCrashRecord(Object? value) {
   try {
     if (value is! Map) return null;
     final json = Map<String, Object?>.from(value);
+    final termination = _termination(json.remove('termination'));
     // Unknown keys and explicit nulls both mean a writer that does not
     // follow the contract: an unknown value is omitted, never null.
     if (json.entries.any(
@@ -93,6 +97,7 @@ NativeCrashRecord? decodeNativeCrashRecord(Object? value) {
       signal: _optionalString(json, 'signal'),
       code: _optionalString(json, 'code'),
       terminationCode: _optionalString(json, 'terminationCode'),
+      termination: termination,
       exceptionClass: exceptionClass,
       exceptionMessage: exceptionMessage,
       durationMs: _optionalInt(json, 'durationMs'),
@@ -134,6 +139,18 @@ String? nativeCrashRecordIdOf(Object? value) {
   return recordId is String && _recordIdPattern.hasMatch(recordId)
       ? recordId
       : null;
+}
+
+/// The termination a record holds, or null when it holds none that reads.
+NativeTermination? _termination(Object? value) {
+  if (value is! Map) return null;
+  final state = _enum(NativeTerminationState.values, value['state']);
+  if (state == null) return null;
+  final namespace = value['namespace'];
+  return NativeTermination(
+    state: state,
+    namespace: namespace is String ? namespace : null,
+  );
 }
 
 const _imageKeys = {'name', 'inApp', 'debugId', 'arch'};

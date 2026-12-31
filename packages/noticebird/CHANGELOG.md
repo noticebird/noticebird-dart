@@ -12,6 +12,21 @@ before 0.11.0 is meant for release use.
 - In that trail the last two steps of each of the ten actions seen last come
   before older steps, within 10 KiB: one action that repeats without end no
   longer pushes out the last known state of the others.
+- A native crash says when its run last showed a sign of life
+  (`lastAliveAt`), that the time of an iOS report is an estimate
+  (`occurredAtEstimated`: MetricKit dates it by the start of the period it
+  covers), and what the report said of the reason the process was ended
+  (`termination`). A value the protocol refuses is left out, and so is a
+  termination's namespace that reads as personal data; neither costs the
+  report.
+- The process id of a native report decides its run. Until now an iOS report
+  whose period began before the crashed run went to the run before it, with
+  that run's route and trail. A run with another process id is no longer taken
+  for the crashed one: without a match the report goes without a route and a
+  trail.
+- For an own `NativeCrashCollector`: `NativeCrashRecord.termination` and
+  `NativeEngineRecord.updatedAt` are new and optional, and
+  `NativeRecordedRun.lastAliveAt` answers the run's last sign of life.
 - Breaking for an own `NativeCrashCollector`: `update` takes a function that
   answers the `NativeRunState`, which the collector calls when it writes. The
   trail is no longer made anew for every breadcrumb.

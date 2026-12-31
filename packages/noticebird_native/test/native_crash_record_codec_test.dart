@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:noticebird/noticebird.dart';
 import 'package:noticebird_native/src/native_crash_record_codec.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -67,6 +69,62 @@ void main() {
       expect(record!.runId, 'c' * 32);
       expect(record.foreground, isFalse);
     }
+  });
+
+  test('a termination decodes with its state and namespace', () {
+    final record = decodeNativeCrashRecord({
+      ...validRecord(),
+      'terminationCode': '0x8badf00d',
+      'termination': {'state': 'recognized', 'namespace': 'FRONTBOARD'},
+    })!;
+    expect(record.termination!.toJson(), {
+      'state': 'recognized',
+      'namespace': 'FRONTBOARD',
+    });
+  });
+
+  test('a termination that does not read costs only itself', () {
+    for (final termination in [
+      null,
+      'missing',
+      <String, Object?>{},
+      {'state': 'unknown'},
+      {'state': 1},
+    ]) {
+      final record = decodeNativeCrashRecord({
+        ...validRecord(),
+        'termination': termination,
+      });
+      expect(record, isNotNull, reason: '$termination');
+      expect(record!.termination, isNull, reason: '$termination');
+    }
+    final record = decodeNativeCrashRecord({
+      ...validRecord(),
+      'termination': {'state': 'missing', 'namespace': 9},
+    })!;
+    expect(record.termination!.toJson(), {'state': 'missing'});
+  });
+
+  test('a record noticebird_native 0.10.1 wrote decodes without a '
+      'termination', () {
+    final record = decodeNativeCrashRecord(
+      jsonDecode(
+        '{"appBuild":"1","appVersion":"1.0","code":"0x0",'
+        '"frames":[{"image":0,"offset":123},{"image":1,"offset":123}],'
+        '"images":[{"arch":"arm64e",'
+        '"debugId":"70b89f2716343580a69557cdb41d7743","inApp":false,'
+        '"name":"testBinaryName"},{"arch":"arm64e",'
+        '"debugId":"77a62f2e821230f384c1e8497440acf8","inApp":false,'
+        '"name":"testBinaryName"}],"kind":"crash",'
+        '"machException":"EXC_BAD_ACCESS","occurredAtMs":1790344248000,'
+        '"recordId":'
+        '"47a1ffaaa26b196be4ab650b1776ec29a87cc2ebdc69a6d3c4e2ce751e2243d5",'
+        '"recordVersion":1,"signal":"SIGSEGV","source":"metricKit",'
+        '"terminationCode":"0xb"}',
+      ),
+    )!;
+    expect(record.terminationCode, '0xb');
+    expect(record.termination, isNull);
   });
 
   group('anything off-contract rejects the whole record', () {

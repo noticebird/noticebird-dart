@@ -14,7 +14,7 @@ final class NormalizerFixtureTests: XCTestCase {
         let record = try XCTUnwrap(
             NativeCrashNormalizer.normalize(try fixtureData("crash_sigbus_jit_evidence"), context: context())
         )
-        let expected = #"{"appBuild":"78","appVersion":"0.0.10","code":"0x32","frames":[{},{"image":0,"offset":10481952},{"image":0,"offset":5402168},{"image":0,"offset":5395532},{"image":0,"offset":5392396},{"image":0,"offset":1148424},{"image":0,"offset":1315432},{"image":0,"offset":1314244},{"image":0,"offset":198660},{"image":0,"offset":204968},{"image":1,"offset":2374492},{"image":1,"offset":2362780},{"image":1,"offset":2363000},{"image":2,"offset":6568},{"image":2,"offset":111076},{"image":2,"offset":232976},{"image":2,"offset":67940},{"image":2,"offset":67748},{"image":3,"offset":663600},{"image":3,"offset":194052},{"image":3,"offset":189772},{"image":4,"offset":5272},{"image":5,"offset":1184324},{"image":5,"offset":573784},{"image":5,"offset":2721304},{"image":1,"offset":20248},{"image":6,"offset":19484}],"images":[{"debugId":"4c4c44e555553144a13dcc7994841aac","inApp":true,"name":"Flutter"},{"debugId":"ac763912ffd53edfa533b144a2b68e38","inApp":true,"name":"Runner"},{"arch":"arm64e","debugId":"e1a24fa021603366ae7e420f0fa3c5bc","inApp":false,"name":"libdispatch.dylib"},{"arch":"arm64e","debugId":"dda24297289c30ec82284c426aad4d7f","inApp":false,"name":"CoreFoundation"},{"arch":"arm64e","debugId":"d0a89589718a3d3a96dad2c99bb19040","inApp":false,"name":"GraphicsServices"},{"arch":"arm64e","debugId":"9ee8c19aa3703599823b34b84131aad7","inApp":false,"name":"UIKitCore"},{"arch":"arm64e","debugId":"02f772fd9e3835a4b9fa9cce3a090e6d","inApp":false,"name":"dyld"}],"kind":"crash","machException":"EXC_BAD_ACCESS","occurredAtMs":1790344248000,"pid":4312,"recordId":"4c3716215535a2156382881524b859def67fa4af12648d6bd571ab583b380366","recordVersion":1,"signal":"SIGBUS","source":"metricKit","terminationCode":"0xa"}"#
+        let expected = #"{"appBuild":"78","appVersion":"0.0.10","code":"0x32","frames":[{},{"image":0,"offset":10481952},{"image":0,"offset":5402168},{"image":0,"offset":5395532},{"image":0,"offset":5392396},{"image":0,"offset":1148424},{"image":0,"offset":1315432},{"image":0,"offset":1314244},{"image":0,"offset":198660},{"image":0,"offset":204968},{"image":1,"offset":2374492},{"image":1,"offset":2362780},{"image":1,"offset":2363000},{"image":2,"offset":6568},{"image":2,"offset":111076},{"image":2,"offset":232976},{"image":2,"offset":67940},{"image":2,"offset":67748},{"image":3,"offset":663600},{"image":3,"offset":194052},{"image":3,"offset":189772},{"image":4,"offset":5272},{"image":5,"offset":1184324},{"image":5,"offset":573784},{"image":5,"offset":2721304},{"image":1,"offset":20248},{"image":6,"offset":19484}],"images":[{"debugId":"4c4c44e555553144a13dcc7994841aac","inApp":true,"name":"Flutter"},{"debugId":"ac763912ffd53edfa533b144a2b68e38","inApp":true,"name":"Runner"},{"arch":"arm64e","debugId":"e1a24fa021603366ae7e420f0fa3c5bc","inApp":false,"name":"libdispatch.dylib"},{"arch":"arm64e","debugId":"dda24297289c30ec82284c426aad4d7f","inApp":false,"name":"CoreFoundation"},{"arch":"arm64e","debugId":"d0a89589718a3d3a96dad2c99bb19040","inApp":false,"name":"GraphicsServices"},{"arch":"arm64e","debugId":"9ee8c19aa3703599823b34b84131aad7","inApp":false,"name":"UIKitCore"},{"arch":"arm64e","debugId":"02f772fd9e3835a4b9fa9cce3a090e6d","inApp":false,"name":"dyld"}],"kind":"crash","machException":"EXC_BAD_ACCESS","occurredAtMs":1790344248000,"pid":4312,"recordId":"4c3716215535a2156382881524b859def67fa4af12648d6bd571ab583b380366","recordVersion":1,"signal":"SIGBUS","source":"metricKit","termination":{"namespace":"SIGNAL","state":"recognized"},"terminationCode":"0xa"}"#
         XCTAssertEqual(record.json.canonicalJSON, expected)
         assertValidRecord(record)
     }
@@ -33,9 +33,27 @@ final class NormalizerFixtureTests: XCTestCase {
         )
     }
 
+    /// The ids 0.10.1 gave these reports. One that changes makes a report iOS
+    /// delivers again after an update of the app a second event.
+    func testRecordIdsStayAsTheyWereBeforeTheTermination() throws {
+        let ids: [(String, NormalizationContext, String)] = [
+            ("crash_apple_sample", context(), "47a1ffaaa26b196be4ab650b1776ec29a87cc2ebdc69a6d3c4e2ce751e2243d5"),
+            ("crash_objc_exception", context(), "a2f96efd0d059733ccee4a2b3c10b88a2bacd688ec198cd77dfb2640d250a2bd"),
+            ("crash_sigbus_jit_evidence", context(), "4c3716215535a2156382881524b859def67fa4af12648d6bd571ab583b380366"),
+            ("crash_watchdog", context(), "d215b5de2b5f0edb80db46fb75f7d5f8c79255d09f8f64b2db01c5ab7e8a6b52"),
+            ("hang", context(.hang, hangDurationMs: 3200),
+             "ebad7eab6c0ffce219a49453ea484aac0eeab3c66f9c27998adf814592ef9b58"),
+            ("disk_write_exception", context(.diskWriteException, bytesWritten: 4_326_720_000),
+             "7148544e640eace1e81aa81213b6b9721088cfc44137f2a19330158801aeaf50"),
+        ]
+        for (name, context, id) in ids {
+            XCTAssertEqual(NativeCrashNormalizer.normalize(try fixtureData(name), context: context)?.recordId, id, name)
+        }
+    }
+
     func testNoAbsoluteAddressSurvivesAnyFixture() throws {
         for name in ["crash_sigbus_jit_evidence", "crash_apple_sample", "crash_watchdog", "crash_objc_exception",
-                     "hang", "disk_write_exception"] {
+                     "crash_termination_unrecognized", "crash_termination_missing", "hang", "disk_write_exception"] {
             let data = try fixtureData(name)
             let addresses = try allAddresses(in: data)
             XCTAssertFalse(addresses.isEmpty, name)
@@ -59,6 +77,7 @@ final class NormalizerFixtureTests: XCTestCase {
         XCTAssertEqual(fields.signal, "SIGSEGV")
         XCTAssertEqual(fields.code, "0x0")
         XCTAssertEqual(fields.terminationCode, "0xb")
+        XCTAssertEqual(fields.termination, .init(state: .recognized, namespace: "SIGNAL"))
         XCTAssertEqual(fields.appVersion, "1.0")
         XCTAssertEqual(fields.appBuild, "1")
         XCTAssertNil(fields.pid)
@@ -76,6 +95,7 @@ final class NormalizerFixtureTests: XCTestCase {
         let fields = record.fields
         XCTAssertEqual(fields.kind, .watchdogKill)
         XCTAssertEqual(fields.terminationCode, "0x8badf00d")
+        XCTAssertEqual(fields.termination, .init(state: .recognized, namespace: "FRONTBOARD"))
         XCTAssertEqual(fields.machException, "EXC_CRASH")
         XCTAssertEqual(fields.signal, "SIGKILL")
         XCTAssertEqual(fields.code, "0x0")
@@ -89,6 +109,29 @@ final class NormalizerFixtureTests: XCTestCase {
         XCTAssertTrue(fields.images.filter(\.inApp).allSatisfy { $0.arch == nil })
         XCTAssertTrue(fields.images.filter { !$0.inApp }.allSatisfy { $0.arch == .arm64e })
         XCTAssertEqual(fields.frames.first, .inImage(0, offset: 26088))
+        assertValidRecord(record)
+    }
+
+    /// The reason as a crash log of the device spells it: no code by the
+    /// spelling MetricKit documents, and free text that must stay behind.
+    func testAReasonWithoutAReadableCodeIsUnrecognized() throws {
+        let data = try fixtureData("crash_termination_unrecognized")
+        let record = try XCTUnwrap(NativeCrashNormalizer.normalize(data, context: context()))
+        XCTAssertEqual(record.fields.kind, .crash)
+        XCTAssertNil(record.fields.terminationCode)
+        XCTAssertEqual(record.fields.termination, .init(state: .unrecognized))
+        let stored = record.json.canonicalJSON
+        for text in ["RBSTerminateContext", "transgression", "com.example.app", "2343432205"] {
+            XCTAssertFalse(stored.contains(text), text)
+        }
+        assertValidRecord(record)
+    }
+
+    func testACrashWithoutAReasonSaysItIsMissing() throws {
+        let data = try fixtureData("crash_termination_missing")
+        let record = try XCTUnwrap(NativeCrashNormalizer.normalize(data, context: context()))
+        XCTAssertNil(record.fields.terminationCode)
+        XCTAssertEqual(record.fields.termination, .init(state: .missing))
         assertValidRecord(record)
     }
 
@@ -132,6 +175,7 @@ final class NormalizerFixtureTests: XCTestCase {
         XCTAssertNil(fields.machException)
         XCTAssertNil(fields.signal)
         XCTAssertNil(fields.bytesWritten)
+        XCTAssertNil(fields.termination)
         // The attributed (main) thread, not the first one listed.
         XCTAssertEqual(fields.frames.count, 12)
         XCTAssertEqual(fields.images.first?.name, "libsystem_kernel.dylib")
@@ -152,6 +196,7 @@ final class NormalizerFixtureTests: XCTestCase {
         XCTAssertEqual(fields.kind, .diskWriteException)
         XCTAssertEqual(fields.bytesWritten, 4_326_720_000)
         XCTAssertNil(fields.durationMs)
+        XCTAssertNil(fields.termination)
         XCTAssertEqual(fields.appVersion, "0.0.8")
         XCTAssertEqual(fields.appBuild, "23")
         XCTAssertEqual(fields.images, [

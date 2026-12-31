@@ -6,14 +6,17 @@ import Foundation
 /// record whose message is stripped later (strict switched on) keeps it.
 ///
 /// A record can only be constructed valid: both initializers check every
-/// rule of the contract (which are the protocol's schema-4 rules), so what
-/// the collector writes and what crosses the channel always decodes on the
-/// Dart side.
+/// rule of the contract (which are the protocol's rules), so what the
+/// collector writes and what crosses the channel always decodes on the Dart
+/// side.
 public struct NativeCrashRecord: Equatable, Sendable {
     public static let recordVersion: Int64 = 1
 
     public enum Kind: String, CaseIterable, Sendable {
         case crash, watchdogKill, anr, memoryKill, hang, diskWriteException
+
+        /// Whether the process died of it; it lived on after the others.
+        var isFatal: Bool { self != .hang && self != .diskWriteException }
     }
 
     public enum Source: String, CaseIterable, Sendable {
@@ -24,6 +27,27 @@ public struct NativeCrashRecord: Equatable, Sendable {
         case arm64, arm64e, armv7
         case x86_64 = "x86_64"
         case x86
+    }
+
+    /// What the report says of the reason the process was ended, never the
+    /// reason's own text.
+    public struct Termination: Hashable, Sendable {
+        public enum State: String, CaseIterable, Sendable {
+            /// The reason held a code: the record's `terminationCode`.
+            case recognized
+            /// There was a reason, but no code could be read in it.
+            case unrecognized
+            /// The report gave no reason.
+            case missing
+        }
+
+        public var state: State
+        public var namespace: String?
+
+        public init(state: State, namespace: String? = nil) {
+            self.state = state
+            self.namespace = namespace
+        }
     }
 
     public struct Image: Hashable, Sendable {
@@ -71,6 +95,7 @@ public struct NativeCrashRecord: Equatable, Sendable {
         public var signal: String?
         public var code: String?
         public var terminationCode: String?
+        public var termination: Termination?
         public var exceptionClass: String?
         public var exceptionMessage: String?
         public var durationMs: Int64?
@@ -93,7 +118,7 @@ public struct NativeCrashRecord: Equatable, Sendable {
     public let fields: Fields
 
     /// SHA-256 (lowercase hex) of the canonical JSON of the fields the record
-    /// was created with.
+    /// was created with, `termination` left out.
     public let recordId: String
 
     public var kind: Kind { fields.kind }
@@ -103,13 +128,22 @@ public struct NativeCrashRecord: Equatable, Sendable {
     /// field breaks the contract.
     public init?(fields: Fields) {
         guard NativeCrashRecord.isValid(fields) else { return nil }
-        let digest = SHA256.hexDigest(NativeCrashRecord.encode(fields, recordId: nil).canonicalJSON.utf8)
-        self.init(fields: fields, recordId: digest)
+        self.init(fields: fields, recordId: NativeCrashRecord.digest(of: fields))
+    }
+
+    /// The id of a record of [fields]. Versions up to 0.10.1 knew no
+    /// `termination`, and a report iOS delivers again after an update of the
+    /// app must keep the id they gave it, so it does not count.
+    private static func digest(of fields: Fields) -> String {
+        var identifying = fields
+        identifying.termination = nil
+        return SHA256.hexDigest(encode(identifying, recordId: nil).canonicalJSON.utf8)
     }
 
     /// Decodes a stored record exactly as the contract describes it, or
     /// returns nil: an unknown key, a wrong type, a value outside its rule, or
-    /// a `recordId` that is not 64 lowercase hex digits rejects it. The id is
+    /// a `recordId` that is not 64 lowercase hex digits rejects it. Only a
+    /// `termination` that breaks its rule costs no more than itself. The id is
     /// kept as stored, not recomputed: it was fixed when the record was
     /// created, and stripping the message later does not change it.
     public init?(json: JSONValue) {
@@ -156,7 +190,7 @@ public struct NativeCrashRecord: Equatable, Sendable {
 
     static let keys: Set<String> = [
         "recordVersion", "recordId", "kind", "source", "occurredAtMs", "machException", "signal",
-        "code", "terminationCode", "exceptionClass", "exceptionMessage", "durationMs",
+        "code", "terminationCode", "termination", "exceptionClass", "exceptionMessage", "durationMs",
         "bytesWritten", "images", "frames", "runId", "pid", "appVersion", "appBuild", "foreground",
     ]
 
@@ -172,6 +206,11 @@ public struct NativeCrashRecord: Equatable, Sendable {
         object["signal"] = fields.signal.map(JSONValue.string)
         object["code"] = fields.code.map(JSONValue.string)
         object["terminationCode"] = fields.terminationCode.map(JSONValue.string)
+        object["termination"] = fields.termination.map { termination in
+            var entry: [String: JSONValue] = ["state": .string(termination.state.rawValue)]
+            entry["namespace"] = termination.namespace.map(JSONValue.string)
+            return .object(entry)
+        }
         object["exceptionClass"] = fields.exceptionClass.map(JSONValue.string)
         object["exceptionMessage"] = fields.exceptionMessage.map(JSONValue.string)
         object["durationMs"] = fields.durationMs.map(JSONValue.integer)
@@ -248,7 +287,19 @@ public struct NativeCrashRecord: Equatable, Sendable {
             }
             fields.frames = decoded
         }
+        fields.termination = decodeTermination(object["termination"], of: fields)
         return fields
+    }
+
+    /// The `termination` of a record that holds [fields] besides, without a
+    /// namespace that breaks its pattern, or nil when it breaks its own rule.
+    private static func decodeTermination(_ value: JSONValue?, of fields: Fields) -> Termination? {
+        guard let object = value?.objectValue,
+              let state = object["state"]?.stringValue.flatMap(Termination.State.init(rawValue:))
+        else { return nil }
+        let namespace = object["namespace"]?.stringValue.flatMap { Pattern.namespace($0) ? $0 : nil }
+        let termination = Termination(state: state, namespace: namespace)
+        return isValid(termination, of: fields) ? termination : nil
     }
 
     private static func decodeImage(_ value: JSONValue) -> Image? {
@@ -307,7 +358,7 @@ public struct NativeCrashRecord: Equatable, Sendable {
         return integer
     }
 
-    // MARK: - Rules (the contract's table, which is the protocol's schema 4)
+    // MARK: - Rules (the contract's table, which holds the protocol's rules)
 
     public static let maxImages = 32
     public static let maxFrames = 64
@@ -327,6 +378,7 @@ public struct NativeCrashRecord: Equatable, Sendable {
         if let value = fields.signal, !Pattern.signal(value) { return false }
         if let value = fields.code, !Pattern.hexCode(value) { return false }
         if let value = fields.terminationCode, !Pattern.hexCode(value) { return false }
+        if let value = fields.termination, !isValid(value, of: fields) { return false }
         if let value = fields.exceptionClass, !Pattern.exceptionClass(value) { return false }
         if let value = fields.exceptionMessage {
             guard !value.isEmpty, value.utf16.count <= maxExceptionMessageUTF16 else { return false }
@@ -363,6 +415,14 @@ public struct NativeCrashRecord: Equatable, Sendable {
         if let value = fields.appBuild, value.isEmpty { return false }
         return true
     }
+
+    /// Whether a record of [fields] may hold [termination]: a fatal MetricKit
+    /// report only, `recognized` exactly when there is a `terminationCode`.
+    private static func isValid(_ termination: Termination, of fields: Fields) -> Bool {
+        fields.source == .metricKit && fields.kind.isFatal
+            && (termination.state == .recognized) == (fields.terminationCode != nil)
+            && (termination.namespace.map(Pattern.namespace) ?? true)
+    }
 }
 
 /// The contract's value patterns, checked on ASCII without regular
@@ -384,6 +444,13 @@ enum Pattern {
         guard value.hasPrefix("0x") else { return false }
         let rest = value.utf8.dropFirst(2)
         return (1...16).contains(rest.count) && rest.allSatisfy(isLowerHex)
+    }
+
+    /// `^[A-Z][A-Z0-9_]{0,31}$`
+    static func namespace(_ value: String) -> Bool {
+        let bytes = value.utf8
+        guard let first = bytes.first, isUpper(first), bytes.count <= 32 else { return false }
+        return bytes.allSatisfy { isUpper($0) || isDigit($0) || $0 == underscore }
     }
 
     static func exceptionClass(_ value: String) -> Bool {

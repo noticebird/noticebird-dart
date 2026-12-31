@@ -7,6 +7,15 @@ schema 8, which only a platform that reads it accepts.
   the app is stuck: a change is written at once when the last write is 500 ms
   ago. Until now each change put the write off by 500 ms, so a steady stream of
   steps, or an endless loop, left the run without its last ones.
+- iOS: a crash says what its report gave as the reason the process was ended
+  (`termination`): `recognized` with its `terminationCode`, `unrecognized` when
+  there was a reason without a code the collector could read, `missing` when
+  there was none, and the reason's namespace (`FRONTBOARD`, `SIGNAL`). Until now
+  an unreadable reason left no trace. The reason's text is not stored and does
+  not leave the device. Reports and runs 0.10.1 stored are still read, and a
+  report keeps the id 0.10.1 gave it.
+- A crash carries the last time its run is known to have lived, read from the
+  run ledger.
 
 ## 0.10.1
 

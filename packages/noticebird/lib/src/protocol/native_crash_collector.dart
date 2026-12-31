@@ -93,6 +93,7 @@ final class NativeCrashRecord {
     this.signal,
     this.code,
     this.terminationCode,
+    this.termination,
     this.exceptionClass,
     this.exceptionMessage,
     this.durationMs,
@@ -116,6 +117,11 @@ final class NativeCrashRecord {
   final String? signal;
   final String? code;
   final String? terminationCode;
+
+  /// What a MetricKit report of a crash says of the reason the process was
+  /// ended; null when the collector did not record it, which is not the same
+  /// as [NativeTerminationState.missing].
+  final NativeTermination? termination;
 
   /// The uncaught JVM or Objective-C exception's class name.
   final String? exceptionClass;
@@ -182,6 +188,13 @@ final class NativeRecordedRun {
   /// attributing first keeps it from landing on another run.
   final bool reportable;
   final List<NativeEngineRecord> engines;
+
+  /// The run's last sign of life: the last time one of its [engines] was
+  /// recorded, or its start.
+  DateTime get lastAliveAt => engines
+      .map((engine) => engine.updatedAt)
+      .nonNulls
+      .fold(startedAt, (last, at) => at.isAfter(last) ? at : last);
 }
 
 /// One engine's record of its run: the context a native report of the run
@@ -196,6 +209,7 @@ final class NativeEngineRecord {
     this.foreground,
     this.breadcrumbs = const [],
     this.breadcrumbDrops = const BreadcrumbDrops(),
+    this.updatedAt,
   });
 
   final String sessionId;
@@ -213,4 +227,8 @@ final class NativeEngineRecord {
   /// client left out when it sanitized them, the oldest steps the ledger
   /// left out to keep its size, and the steps that no longer read.
   final BreadcrumbDrops breadcrumbDrops;
+
+  /// When the collector last wrote this record, and so a moment the run
+  /// lived; null when that is not known.
+  final DateTime? updatedAt;
 }

@@ -22,7 +22,7 @@ final class NormalizerHostileTests: XCTestCase {
             let record = try XCTUnwrap(normalize(text), text)
             XCTAssertEqual(
                 record.json.canonicalJSON,
-                #"{"kind":"crash","occurredAtMs":1790344248000,"recordId":"\#(record.recordId)","recordVersion":1,"source":"metricKit"}"#,
+                #"{"kind":"crash","occurredAtMs":1790344248000,"recordId":"\#(record.recordId)","recordVersion":1,"source":"metricKit","termination":{"state":"missing"}}"#,
                 text
             )
             assertValidRecord(record)
@@ -37,6 +37,7 @@ final class NormalizerHostileTests: XCTestCase {
         XCTAssertNil(record.fields.signal)
         XCTAssertEqual(record.fields.code, "0xffffffffffffffff")
         XCTAssertNil(record.fields.terminationCode)
+        XCTAssertEqual(record.fields.termination, .init(state: .unrecognized, namespace: "X"))
         assertValidRecord(record)
 
         for (text, code) in [(#"18446744073709551615"#, "0xffffffffffffffff"), ("1.0", "0x1"), ("50", "0x32")] {
@@ -77,6 +78,52 @@ final class NormalizerHostileTests: XCTestCase {
         )
     }
 
+    func testTheNamespaceIsTheWholeWordAtTheStartOrNone() {
+        let longest = "N" + String(repeating: "0", count: 31)
+        let cases: [(String, String?)] = [
+            ("Namespace SIGNAL, Code 0xb", "SIGNAL"),
+            ("Namespace SIGNAL", "SIGNAL"),
+            ("Namespace RUNNING_BOARD 2 Code", "RUNNING_BOARD"),
+            ("Namespace \(longest), Code 1", longest),
+            ("Namespace \(longest)0, Code 1", nil),
+            ("Namespace SIGNAL-X, Code 1", nil),
+            ("Namespace SIGNÁL, Code 1", nil),
+            ("Namespace signal, Code 1", nil),
+            ("Namespace 9SIGNAL, Code 1", nil),
+            ("Namespace <0xF>, Code 1", nil),
+            ("Namespace , Code 1", nil),
+            ("Namespace ", nil),
+            ("Code 1, Namespace SIGNAL", nil),
+            ("killed by Namespace SIGNAL", nil),
+            ("", nil),
+        ]
+        for (reason, expected) in cases {
+            XCTAssertEqual(Sanitize.terminationNamespace(reason), expected, reason)
+        }
+    }
+
+    func testTheTerminationSaysWhetherTheReasonWasThereAndRead() throws {
+        let cases: [(String, NativeCrashRecord.Termination)] = [
+            (#""Namespace SPRINGBOARD, Code 0x8badf00d""#, .init(state: .recognized, namespace: "SPRINGBOARD")),
+            (#""Code 0xb""#, .init(state: .recognized)),
+            (#""Namespace SIGNAL, Code 0xbadz""#, .init(state: .unrecognized, namespace: "SIGNAL")),
+            (#""The system ended it""#, .init(state: .unrecognized)),
+            (#"{"namespace":"SIGNAL","code":11}"#, .init(state: .unrecognized)),
+            (#""""#, .init(state: .missing)),
+            ("null", .init(state: .missing)),
+        ]
+        for (reason, expected) in cases {
+            let text = #"{"diagnosticMetaData":{"terminationReason":\#(reason)}}"#
+            let record = try XCTUnwrap(normalize(text), reason)
+            XCTAssertEqual(record.fields.termination, expected, reason)
+            assertValidRecord(record)
+            // The app lived on after a hang and a disk write: nothing ended.
+            for kind in [DiagnosticKind.hang, .diskWriteException] {
+                XCTAssertNil(try XCTUnwrap(normalize(text, context(kind))).fields.termination, reason)
+            }
+        }
+    }
+
     func testWrongTypesAreIgnored() throws {
         let text = #"""
         {"diagnosticMetaData":{"exceptionType":"1","signal":true,"exceptionCode":"0x32","terminationReason":11,
@@ -85,7 +132,10 @@ final class NormalizerHostileTests: XCTestCase {
          "callStackTree":{"callStackPerThread":"true","callStacks":[{"threadAttributed":true,"callStackRootFrames":[{}]}]}}
         """#
         let record = try XCTUnwrap(normalize(text))
-        XCTAssertEqual(record.fields, NativeCrashRecord.Fields(kind: .crash, source: .metricKit, occurredAtMs: evidenceOccurredAtMs))
+        var expected = NativeCrashRecord.Fields(kind: .crash, source: .metricKit, occurredAtMs: evidenceOccurredAtMs)
+        // A reason that is no text is there all the same.
+        expected.termination = .init(state: .unrecognized)
+        XCTAssertEqual(record.fields, expected)
         assertValidRecord(record)
 
         let frames = #"""

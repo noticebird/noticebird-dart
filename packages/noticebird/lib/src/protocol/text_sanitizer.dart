@@ -130,6 +130,19 @@ CrashDependency? sanitizeDependency(CrashDependency dependency) =>
     ? null
     : dependency;
 
+/// [termination] as an event carries it: without a namespace the protocol
+/// refuses ([NativeTermination.namespacePattern]) or a redaction pattern
+/// matches (`SIM_31612345678`). It is left out rather than redacted, since
+/// its pattern has no room for `[REDACTED]`.
+NativeTermination sanitizeTermination(NativeTermination termination) {
+  final namespace = termination.namespace;
+  return namespace == null ||
+          (NativeTermination.namespacePattern.hasMatch(namespace) &&
+              !_holdsMatch(namespace))
+      ? termination
+      : NativeTermination(state: termination.state);
+}
+
 /// [breadcrumb] as an event or a feedback report carries it, and how many
 /// of its values were left out ([SanitizedBreadcrumb]); its `step` is
 /// `null` when the protocol refuses it even so ([TypedBreadcrumb.check]),

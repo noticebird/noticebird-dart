@@ -450,6 +450,8 @@ void main() {
 
       final event = await deliveredEvent();
 
+      expect(event['native']['lastAliveAt'], '2026-09-25T08:40:00.000Z');
+      expect(event['native']['occurredAtEstimated'], isTrue);
       expect(event['breadcrumbs'], [
         {
           'at': '2026-09-25T08:40:00.000Z',

@@ -56,6 +56,7 @@ NativeCrashRecord _record({
   String? signal = 'SIGBUS',
   String? code = '0x32',
   String? terminationCode,
+  NativeTermination? termination,
   String? exceptionClass,
   String? exceptionMessage,
   int? durationMs,
@@ -86,6 +87,7 @@ NativeCrashRecord _record({
   signal: signal,
   code: code,
   terminationCode: terminationCode,
+  termination: termination,
   exceptionClass: exceptionClass,
   exceptionMessage: exceptionMessage,
   durationMs: durationMs,
@@ -124,6 +126,8 @@ List<NativeRecordedRun> _ledger({
   String uiRoute = '/lists/:listId',
   List<TypedBreadcrumb>? uiTrail,
   BreadcrumbDrops uiDrops = const BreadcrumbDrops(),
+  DateTime? headlessUpdatedAt,
+  DateTime? uiUpdatedAt,
 }) => [
   NativeRecordedRun(
     runId: 'run-crashed',
@@ -140,6 +144,7 @@ List<NativeRecordedRun> _ledger({
               routeTemplate: '/background',
               foreground: false,
               breadcrumbs: [_crumb('work.start')],
+              updatedAt: headlessUpdatedAt,
             ),
             NativeEngineRecord(
               sessionId: 'ui_session_0000000001',
@@ -152,6 +157,7 @@ List<NativeRecordedRun> _ledger({
                   uiTrail ??
                   [_crumb('route.push'), _crumb('list.open', minute: 1)],
               breadcrumbDrops: uiDrops,
+              updatedAt: uiUpdatedAt,
             ),
           ]
         : const [],
@@ -173,6 +179,31 @@ List<NativeRecordedRun> _ledger({
     ],
   ),
 ];
+
+/// An earlier run of the crashed build, with one engine that last wrote at
+/// [updatedAt] and whose session is `session_of_` and [runId].
+NativeRecordedRun _earlierRun(
+  String runId, {
+  required DateTime startedAt,
+  int? pid,
+  DateTime? updatedAt,
+}) => NativeRecordedRun(
+  runId: runId,
+  startedAt: startedAt,
+  pid: pid,
+  appVersion: '1.3.0',
+  appBuild: '130',
+  engines: [
+    NativeEngineRecord(
+      sessionId: 'session_of_$runId',
+      app: _crashedApp,
+      platform: _crashedPlatform,
+      delivers: true,
+      breadcrumbs: [_crumb('route.push')],
+      updatedAt: updatedAt,
+    ),
+  ],
+);
 
 final class _FakeCollector implements NativeCrashCollector {
   _FakeCollector({this.batches = const []});
@@ -502,6 +533,141 @@ void main() {
     expect(event.breadcrumbDrops, const BreadcrumbDrops(stepsDropped: 1));
   });
 
+  group('how the run ended', () {
+    Map<String, Object?> nativeOf(
+      NativeCrashRecord record, [
+      List<NativeRecordedRun>? runs,
+    ]) =>
+        _build(
+              record,
+              runs ?? _ledger(),
+              privacyProfile: CrashPrivacyProfile.privacyDefault,
+            )!.toJson()['native']!
+            as Map<String, Object?>;
+
+    test('lastAliveAt is the last write of any engine of the crashed run', () {
+      final native = nativeOf(
+        _record(),
+        _ledger(
+          headlessUpdatedAt: _t0.add(const Duration(minutes: 50)),
+          uiUpdatedAt: _t0.add(const Duration(minutes: 40)),
+        ),
+      );
+      expect(native['lastAliveAt'], '2026-09-25T08:50:00.000Z');
+    });
+
+    test('a run in which no engine was recorded last lived when it '
+        'started', () {
+      final native = nativeOf(_record(), [
+        _earlierRun(
+          'run-older',
+          startedAt: _t0.subtract(const Duration(days: 1)),
+          updatedAt: _t0.subtract(const Duration(hours: 20)),
+        ),
+        ..._ledger(crashedRunHasEngines: false),
+      ]);
+      expect(native['lastAliveAt'], '2026-09-25T08:00:00.000Z');
+    });
+
+    test('a last sign of life no timestamp can name is left out alone', () {
+      final native = nativeOf(
+        _record(),
+        _ledger(uiUpdatedAt: DateTime.utc(12026)),
+      );
+      expect(native, isNot(contains('lastAliveAt')));
+      expect(native['kind'], 'crash');
+    });
+
+    test('only the time of a MetricKit report is an estimate', () {
+      for (final source in [
+        NativeReportSource.metricKit,
+        NativeReportSource.exitInfo,
+        NativeReportSource.jvm,
+      ]) {
+        expect(
+          nativeOf(_record(source: source))['occurredAtEstimated'],
+          source == NativeReportSource.metricKit ? isTrue : isNull,
+          reason: source.name,
+        );
+      }
+    });
+
+    test('the termination a record holds reaches the event', () {
+      expect(
+        nativeOf(
+          _record(
+            terminationCode: '0x8badf00d',
+            termination: const NativeTermination(
+              state: NativeTerminationState.recognized,
+              namespace: 'FRONTBOARD',
+            ),
+          ),
+        )['termination'],
+        {'state': 'recognized', 'namespace': 'FRONTBOARD'},
+      );
+      for (final state in [
+        NativeTerminationState.unrecognized,
+        NativeTerminationState.missing,
+      ]) {
+        expect(
+          nativeOf(
+            _record(termination: NativeTermination(state: state)),
+          )['termination'],
+          {'state': state.name},
+        );
+      }
+    });
+
+    test('a record without a termination says nothing of the reason', () {
+      expect(nativeOf(_record()), isNot(contains('termination')));
+      final withCode = nativeOf(_record(terminationCode: '0xb'));
+      expect(withCode['terminationCode'], '0xb');
+      expect(withCode, isNot(contains('termination')));
+    });
+
+    test('a termination the protocol refuses is left out alone', () {
+      const recognized = NativeTermination(
+        state: NativeTerminationState.recognized,
+      );
+      const missing = NativeTermination(state: NativeTerminationState.missing);
+      for (final record in [
+        _record(termination: recognized),
+        _record(terminationCode: '0xb', termination: missing),
+        _record(kind: NativeCrashKind.hang, termination: missing),
+        _record(source: NativeReportSource.exitInfo, termination: missing),
+      ]) {
+        final native = nativeOf(record);
+        expect(native, isNot(contains('termination')));
+        expect(native['terminationCode'], record.terminationCode);
+      }
+    });
+
+    test('a namespace that is none, or reads as personal data, is left out '
+        'alone', () {
+      for (final namespace in [
+        'SIM_31612345678',
+        'ACCESS_TOKEN',
+        'signal',
+        'N' * 33,
+      ]) {
+        final event = _build(
+          _record(
+            termination: NativeTermination(
+              state: NativeTerminationState.unrecognized,
+              namespace: namespace,
+            ),
+          ),
+          _ledger(),
+          privacyProfile: CrashPrivacyProfile.privacyDefault,
+        )!;
+        expect(event.nativeCrash!.termination!.toJson(), {
+          'state': 'unrecognized',
+        }, reason: namespace);
+        expect(_privacyMatches(event), isEmpty, reason: namespace);
+      }
+    });
+  });
+
   group('attribution', () {
     test('the delivering engine of the crashed run speaks for it', () {
       final event = _build(
@@ -569,6 +735,82 @@ void main() {
         privacyProfile: CrashPrivacyProfile.privacyDefault,
       )!;
       expect(event.sessionId, 'ui_session_0000000001');
+    });
+
+    test('a MetricKit process id decides, also when its period began before '
+        'the run', () {
+      final event = _build(
+        _record(pid: 411, occurredAt: _t0.subtract(const Duration(hours: 2))),
+        [
+          _earlierRun(
+            'older',
+            startedAt: _t0.subtract(const Duration(hours: 5)),
+            pid: 300,
+          ),
+          ..._ledger(),
+        ],
+        privacyProfile: CrashPrivacyProfile.privacyDefault,
+      )!;
+      expect(event.sessionId, 'ui_session_0000000001');
+      expect(event.occurredAt, _t0, reason: 'not before the run started');
+    });
+
+    test('of two runs with the MetricKit process id the one that lived last '
+        'wins', () {
+      // The clock was set back before the later run, so its start reads as
+      // the earlier one.
+      final event = _build(
+        _record(pid: 411, occurredAt: _t0.add(const Duration(hours: 4))),
+        [
+          _earlierRun(
+            'lived_last',
+            startedAt: _t0,
+            pid: 411,
+            updatedAt: _t0.add(const Duration(hours: 3)),
+          ),
+          _earlierRun(
+            'started_last',
+            startedAt: _t0.add(const Duration(hours: 1)),
+            pid: 411,
+            updatedAt: _t0.add(const Duration(hours: 2)),
+          ),
+        ],
+        privacyProfile: CrashPrivacyProfile.privacyDefault,
+      )!;
+      expect(event.sessionId, 'session_of_lived_last');
+    });
+
+    test('an Android process id does not find a run that started after the '
+        'crash', () {
+      final event =
+          _build(_record(source: NativeReportSource.exitInfo, pid: 411), [
+            _earlierRun('crashed', startedAt: _t0, pid: 411),
+            _earlierRun(
+              'pid_reused',
+              startedAt: _t0.add(const Duration(hours: 1)),
+              pid: 411,
+            ),
+          ], privacyProfile: CrashPrivacyProfile.privacyDefault)!;
+      expect(event.sessionId, 'session_of_crashed');
+    });
+
+    test('a run with another process id is not the crashed one, whatever its '
+        'time and build', () {
+      for (final source in [
+        NativeReportSource.metricKit,
+        NativeReportSource.exitInfo,
+      ]) {
+        final event = _build(
+          _record(source: source, pid: 999),
+          _ledger(uiUpdatedAt: _t0.add(const Duration(minutes: 40))),
+          privacyProfile: CrashPrivacyProfile.privacyDefault,
+        )!;
+        expect(event.sessionId, startsWith('native_'), reason: source.name);
+        expect(event.app, same(_crashedApp));
+        expect(event.routeTemplate, isNull);
+        expect(event.breadcrumbs, isEmpty);
+        expect(event.nativeCrash!.lastAliveAt, isNull);
+      }
     });
 
     test('the time window finds the run without id or pid', () {

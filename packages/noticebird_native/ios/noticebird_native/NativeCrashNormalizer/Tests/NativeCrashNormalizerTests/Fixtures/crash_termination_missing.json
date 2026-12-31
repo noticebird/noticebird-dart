@@ -1,0 +1,44 @@
+{
+  "version": "1.0.0",
+  "callStackTree": {
+    "callStackPerThread": true,
+    "callStacks": [
+      {
+        "threadAttributed": true,
+        "callStackRootFrames": [
+          {
+            "binaryName": "libsystem_kernel.dylib",
+            "binaryUUID": "F70C76E3-1352-3A17-BA3E-95F85CBD1D5B",
+            "offsetIntoBinaryTextSegment": 26088,
+            "address": 9456723432,
+            "sampleCount": 1,
+            "subFrames": [
+              {
+                "binaryName": "Flutter",
+                "binaryUUID": "4C4C44E5-5555-3144-A13D-CC7994841AAC",
+                "offsetIntoBinaryTextSegment": 1355592,
+                "address": 4392169288,
+                "sampleCount": 1
+              }
+            ]
+          }
+        ]
+      }
+    ]
+  },
+  "diagnosticMetaData": {
+    "appBuildVersion": "78",
+    "appVersion": "0.0.10",
+    "bundleIdentifier": "com.example.app",
+    "deviceType": "iPhone16,2",
+    "isTestFlightApp": false,
+    "lowPowerModeEnabled": false,
+    "osVersion": "iPhone OS 27.0 (24A300)",
+    "platformArchitecture": "arm64e",
+    "regionFormat": "US",
+    "exceptionType": 10,
+    "exceptionCode": 0,
+    "signal": 9,
+    "pid": 5124
+  }
+}

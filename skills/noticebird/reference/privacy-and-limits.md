@@ -193,11 +193,11 @@ start keeps none there; on the web their calls throw, so the start keeps none th
 | Leaves the device | Never leaves the device |
 |---|---|
 | Kind and source (enums) | Absolute addresses, register values, memory, instruction bytes |
-| Mach exception name, signal name, exception code, termination code (hex) | Free-text termination reasons, VM region info |
+| Mach exception name, signal name, exception code, termination code (hex), whether the termination reason could be read and its namespace (`FRONTBOARD`) | The termination reason's text, VM region info |
 | Frames of the crashed (or hang-attributed, or ANR main) thread only: image index + offset, or a JVM/system symbol | Other threads, thread names, queue names |
 | Per referenced image: file name (basename), debug id, architecture, in-app flag | Full paths, images no frame references |
 | Exception class and its sanitized message; an Android abort message (not in `regulatedStrict`) | Tombstone log buffers, process arguments |
-| Hang duration, disk-write bytes | Region format, device model beyond `deviceClass`, pid (used on device only), bundle path, TestFlight cohort |
+| Hang duration, disk-write bytes, when the run last showed a sign of life | Region format, device model beyond `deviceClass`, pid (used on device only), bundle path, TestFlight cohort |
 | The crashed run's app/platform metadata, session id, route template, trail (trail not in `regulatedStrict`) | Identity of any kind; `user`, `extra` |
 
 On device: an inbox (≤ 20 reports, ≤ 30 days, deleted on delivery) and a run ledger
