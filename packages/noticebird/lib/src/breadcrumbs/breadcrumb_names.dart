@@ -20,7 +20,7 @@ abstract final class BreadcrumbNames {
   ///   '$name changed',
   ///   action: 'state.$name',
   ///   category: 'state',
-  ///   details: {'status': notifier.status.name},
+  ///   details: {'state': notifier.status.name},
   /// );
   /// ```
   static String typeName(String runtimeTypeName) {

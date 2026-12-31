@@ -333,9 +333,11 @@ enum's name, a count — never a state's `toString()`.
 
 Give the steps of one state holder the same `action`, and details. A report
 then shows the last state of each beside the crash and what changed last, as it
-does for a bloc; a step without an `action` is in the trail only. So name your
-Riverpod providers (the generator does): one without a name cannot be told from
-another.
+does for a bloc; a step without an `action` is in the trail only. Let the steps
+of one `category` share a detail name, as `state` below: only then is a holder
+that changed just once there too. Name your Riverpod providers (the generator
+does): one without a name cannot be told from another, and the members of a
+family share one name, so one state.
 
 ```dart
 // Riverpod 2 (Riverpod 3 passes a ProviderObserverContext instead):
@@ -361,7 +363,7 @@ void select(Mode mode) {
     'Mode selected',
     action: 'state.mode',
     category: 'state',
-    details: {'mode': mode.name},
+    details: {'state': mode.name},
   );
   notifyListeners();
 }
