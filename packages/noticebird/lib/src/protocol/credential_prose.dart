@@ -71,6 +71,8 @@ String redactSpokenCredentials(String text, {required String replacement}) {
   // The last word of the clause that says a credential was changed or handed
   // over, or else that it is for someone.
   var verb = '';
+  // Whether the clause says a new credential came.
+  var renewed = false;
   var at = 0;
   while (at < text.length) {
     if (watch == _Watch.nothing) {
@@ -79,6 +81,7 @@ String redactSpokenCredentials(String text, {required String replacement}) {
       out.write(text.substring(at, next.end));
       final before = text.substring(max(at, next.start - 60), next.start);
       verb = _changeBefore.firstMatch(before)?[1]!.toLowerCase() ?? '';
+      renewed = _renewalBefore.hasMatch(before);
       previous = next[0]!;
       at = next.end;
       watch = _Watch.value;
@@ -93,7 +96,8 @@ String redactSpokenCredentials(String text, {required String replacement}) {
       watch = _Watch.nothing;
       continue;
     }
-    final led = _leadsToQuoted(previous, verb);
+    final led =
+        _leadsToQuoted(previous, verb) || renewed && _core(previous) == 'to';
     final inQuotes =
         _quoted.matchAsPrefix(text, at) ??
         (watch == _Watch.value ? _map.matchAsPrefix(text, at) : null);
@@ -124,11 +128,11 @@ String redactSpokenCredentials(String text, {required String replacement}) {
     previous = word;
     final core = _core(word);
     if (_changed.contains(core) ||
-        _renewed.contains(core) ||
         _handedOver.contains(core) ||
         verb.isEmpty && _belongsTo.contains(core)) {
       verb = core;
     }
+    renewed = renewed || _renewed.contains(core);
     at += word.length;
   }
   out.write(text.substring(at));
@@ -195,9 +199,9 @@ _Quoted _readQuoted(String quoted, _Watch watch, {required bool led}) {
 /// `message: "…"`.
 bool _leadsToQuoted(String previous, String verb) {
   final core = _core(previous);
-  if (_handedOver.contains(core) || _changed.contains(core)) return true;
-  if (_renewed.contains(verb)) return core == 'to';
-  return (_changed.contains(verb) && _changeLinks.contains(core)) ||
+  return _handedOver.contains(core) ||
+      _changed.contains(core) ||
+      (_changed.contains(verb) && _changeLinks.contains(core)) ||
       (verb.isNotEmpty && _asLinks.contains(core)) ||
       (verb.isNotEmpty && previous.endsWith(':') && !_isPlain(previous));
 }
@@ -385,10 +389,13 @@ const _belongsTo = {'for', 'voor'};
 
 /// One of [_changed] before the credential word in its clause:
 /// `set the password to "…"`.
-final _changeBefore = RegExp(
-  '\\b(${_changed.join('|')})\\b[^.;!?\\r\\n]*\$',
-  caseSensitive: false,
-);
+final _changeBefore = _before(_changed);
+
+/// One of [_renewed] there: `refreshed the token to "…"`.
+final _renewalBefore = _before(_renewed);
+
+RegExp _before(Set<String> verbs) =>
+    RegExp('\\b(${verbs.join('|')})\\b[^.;!?\\r\\n]*\$', caseSensitive: false);
 
 /// What prose says of a credential besides [_states]: what it does and what
 /// became of it.

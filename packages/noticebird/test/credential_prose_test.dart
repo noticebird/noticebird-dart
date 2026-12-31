@@ -68,6 +68,7 @@ void main() {
       'Token refreshed with "AuthInterceptor"',
       'Token refreshed by AuthBloc: "socket closed"',
       'Token renewed as "SessionBloc"',
+      'Refreshed the token from "SessionBloc"',
       'token of relation: "sessions" missing',
       'token stored as "auth_sessions"',
       'password authentication failed for user "postgres" (SQLSTATE 28P01)',
@@ -191,6 +192,27 @@ void main() {
         '[REDACTED],token supplied [REDACTED]',
       ),
       ('token refreshed to "abcdefghij"', 'token refreshed to [REDACTED]'),
+      (
+        'Token refreshed for bob: "hunter two"',
+        'Token refreshed for bob: [REDACTED]',
+      ),
+      (
+        'password for bob renewed as "hunter two"',
+        'password for bob renewed as [REDACTED]',
+      ),
+      (
+        'password changed and refreshed from "hunter two"',
+        'password changed and refreshed from [REDACTED]',
+      ),
+      (
+        'set password renewed with "hunter two"',
+        'set password renewed with [REDACTED]',
+      ),
+      (
+        'Refreshed the token to "abcdefghij"',
+        'Refreshed the token to [REDACTED]',
+      ),
+      ('Renewed password to "hunter two"', 'Renewed password to [REDACTED]'),
       ('password given as "hunter two"', 'password given as [REDACTED]'),
       ('set the password to "hunter"', 'set the password to [REDACTED]'),
       ('Set the password to "hunter two"', 'Set the password to [REDACTED]'),
