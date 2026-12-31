@@ -102,6 +102,15 @@ final class BinaryImage {
     }
   }
 
+  /// The debug sections a symbolizer needs, each with bytes, to tell the
+  /// lines; an ELF file puts a `.` before the name, a Mach-O file `__`. The old
+  /// compressed form (`.zdebug_line`) gives none.
+  static const _lineSections = ['debug_info', 'debug_abbrev', 'debug_line'];
+
+  /// Whether [sections], those with bytes, tell the lines.
+  static bool _haveLines(Set<String> sections, String prefix) =>
+      _lineSections.every((name) => sections.contains('$prefix$name'));
+
   // Mach-O -------------------------------------------------------------------
 
   static const _maxSlices = 16;
@@ -160,7 +169,7 @@ final class BinaryImage {
     if (commandBytes > _maxLoadCommandBytes) throw const _Malformed();
     final commands = reader.view(offset + (wide ? 32 : 28), commandBytes);
     String? debugId;
-    var hasLines = false;
+    final sections = <String>{};
     var at = 0;
     while (at + 8 <= commandBytes) {
       final command = commands.getUint32(at, Endian.little);
@@ -170,9 +179,15 @@ final class BinaryImage {
         case 0x1b when size >= 24:
           debugId ??= _hex(commands, at + 8, 16);
         case 0x19 when wide:
-          hasLines |= _hasLineSection(commands, at + 72, at + size, 80);
+          for (var each = at + 72; each + 80 <= at + size; each += 80) {
+            if (commands.getUint64(each + 40, Endian.little) == 0) continue;
+            sections.add(_text(commands, each, 16));
+          }
         case 0x1 when !wide:
-          hasLines |= _hasLineSection(commands, at + 56, at + size, 68);
+          for (var each = at + 56; each + 68 <= at + size; each += 68) {
+            if (commands.getUint32(each + 36, Endian.little) == 0) continue;
+            sections.add(_text(commands, each, 16));
+          }
       }
       at += size;
     }
@@ -183,23 +198,11 @@ final class BinaryImage {
         arch: _machOArch(word(4), word(8) & 0xffffff),
         symbols: type != _dsymFile
             ? SymbolDetail.none
-            : hasLines
+            : _haveLines(sections, '__')
             ? SymbolDetail.lines
             : SymbolDetail.names,
       ),
     ];
-  }
-
-  static bool _hasLineSection(
-    ByteData commands,
-    int start,
-    int end,
-    int sectionBytes,
-  ) {
-    for (var at = start; at + sectionBytes <= end; at += sectionBytes) {
-      if (_text(commands, at, 16) == '__debug_line') return true;
-    }
-    return false;
   }
 
   static NativeArch? _machOArch(int cpu, int subtype) => switch (cpu) {
@@ -260,17 +263,18 @@ final class BinaryImage {
       final names = namesAt < sections.lengthInBytes ? section(namesAt) : null;
       String? debugId;
       var hasSymbols = false;
-      var hasLines = false;
+      final withBytes = <String>{};
       for (var at = 0; at < sections.lengthInBytes; at += sectionBytes) {
         final (:type, :offset, :bytes, :name) = section(at);
         if (bytes == 0 || type == _withoutBytes) continue;
         if (type == _noteSection) debugId ??= _buildId(reader, offset, bytes);
         if (type == _symbolTable) hasSymbols = true;
         if (names != null && name < names.bytes) {
-          // Long enough to tell them from `.debug_line_str`.
-          final count = min(13, names.bytes - name);
-          final text = _text(reader.view(names.offset + name, count), 0, count);
-          hasLines |= text == '.debug_line' || text == '.zdebug_line';
+          // Long enough to tell `.debug_abbrev` from `.debug_abbrev.dwo`.
+          final count = min(14, names.bytes - name);
+          withBytes.add(
+            _text(reader.view(names.offset + name, count), 0, count),
+          );
         }
       }
       return (
@@ -279,7 +283,7 @@ final class BinaryImage {
         // taken, whatever else it holds.
         symbols: !hasSymbols
             ? SymbolDetail.none
-            : hasLines
+            : _haveLines(withBytes, '.')
             ? SymbolDetail.lines
             : SymbolDetail.names,
       );

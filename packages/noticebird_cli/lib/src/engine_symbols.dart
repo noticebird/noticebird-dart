@@ -64,9 +64,11 @@ final class EngineSymbols {
       '$artifact',
       artifact,
     ));
-    for (final (key, found) in await symbolsIn(archive, image.name, _scratch)) {
-      if (key == image.binary?.key) return found;
+    final (:found, :failure) = await symbolsIn(archive, image.name, _scratch);
+    for (final (key, symbols) in found) {
+      if (key == image.binary?.key) return symbols;
     }
+    if (failure != null) throw failure;
     throw CliFailure(
       'the symbols of engine ${engine.revision} are of another binary. Run '
       'this command with the Flutter SDK that made the build, a release one.',

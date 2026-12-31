@@ -246,6 +246,20 @@ void main() {
       expect(run.out, contains('Would upload: libapp.so'));
     });
 
+    test('takes the good file beside a damaged one of the same name', () async {
+      app.delete('$nativeLibs/libplugin.so');
+      final plugin = AppFolder.library(pluginId);
+      final archive = zipOf({
+        'armeabi-v7a/libplugin.so.sym': plugin,
+        'arm64-v8a/libplugin.so.sym': plugin,
+      }, stored: true);
+      app.write('build/native-debug-symbols.zip', archive..[500] ^= 0xff);
+      final run = await dryRun(['--accept-missing', 'libplugin.so']);
+      expect(run.out, contains('Would upload: libplugin.so arm64 $pluginId'));
+      expect(run.out, contains('Not needed: --accept-missing libplugin.so'));
+      expect(run.exitCode, 0);
+    });
+
     test('is not fooled by a link to a file outside the build', () async {
       app.write('private/libplugin.so', AppFolder.library(pluginId));
       app.delete('$nativeLibs/libplugin.so');
@@ -293,6 +307,18 @@ void main() {
         },
       );
       expect((await dryRun()).exitCode, 0);
+    });
+
+    test('is found beside a damaged one in the same archive', () async {
+      app.buildAndroid(dex: 'classes-minified.dex');
+      final archive = zipOf({
+        'old/mapping.txt': fixture('mapping.txt'),
+        'release/mapping.txt': fixture('mapping.txt'),
+      }, stored: true);
+      app.write('build/mappings.zip', archive..[200] ^= 0xff);
+      final run = await dryRun();
+      expect(run.err, isEmpty);
+      expect(run.out, contains('Would upload: R8 mapping $mappingId'));
     });
 
     test('is not needed when only a library went through R8', () async {
@@ -538,6 +564,22 @@ void main() {
       expect(asked, [path]);
     });
 
+    test('are downloaded when the ones here are damaged, whatever else in the '
+        'download is', () async {
+      final symbols = AppFolder.library(engineId);
+      final packed = zipOf({
+        'arm64-v8a/libflutter.so.sym': symbols,
+      }, stored: true);
+      app.write('build/native-debug-symbols.zip', packed..[500] ^= 0xff);
+      served[path] = zipOf({
+        'libflutter.so.sym': symbols,
+        'libflutter.so': symbols,
+      }, stored: true)..[500] ^= 0xff;
+      final run = await dryRun();
+      expect(run.err, isEmpty);
+      expect(run.out, contains('Would upload: libflutter.so arm64 $engineId'));
+    });
+
     test('come from the realm of a pre-release engine', () async {
       app.write('sdk/bin/cache/engine.realm', utf8.encode('some_realm'));
       await dryRun();
@@ -552,8 +594,7 @@ void main() {
       expect(run.err, contains('engine $revision are of another binary'));
     });
 
-    test('are downloaded rather than sent without lines, which the server '
-        'would keep', () async {
+    test('are downloaded rather than sent without lines', () async {
       app.write(
         '$nativeLibs/libflutter.so',
         AppFolder.library(engineId, 'add-arm64.so.sym'),

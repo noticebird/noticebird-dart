@@ -434,6 +434,35 @@ final class HangLifeCycleTests: XCTestCase {
         XCTAssertNil(marker(open))
     }
 
+    func testAHangMetricKitToldIsNotToldAgainWhenThatCouldNotBeNotedAtOnce() throws {
+        for settledByTheSameRun in [true, false] {
+            let open = hung()
+            let next = started()
+            let blocked = v1.appendingPathComponent("runs/\(open.run.runId)/hang.json.tmp")
+            try FileManager.default.createDirectory(at: blocked, withIntermediateDirectories: false)
+            next.deliver(report(.hang, pid: open.run.pid, durationMs: 3400))
+            XCTAssertEqual(marker(open)?.reportable, true)
+            let told = next.claim()
+            XCTAssertEqual(told.map { $0["source"] as? String }, ["metricKit"])
+            try FileManager.default.removeItem(at: blocked)
+
+            if settledByTheSameRun {
+                next.settle(told[0])
+            } else {
+                started().settle(told[0])
+            }
+            XCTAssertEqual(marker(open)?.reportable, false)
+            if settledByTheSameRun {
+                let last = started()
+                last.deliver(report(pid: open.run.pid))
+                XCTAssertNotNil(last.deliverAll().first?["mainThreadHang"], "it is still the crash's")
+            }
+            clock.now += 24 * hour
+            XCTAssertTrue(started().claim().isEmpty, "told once")
+            XCTAssertNil(marker(open))
+        }
+    }
+
     func testAMetricKitHangCostsAFullInboxNoOtherReport() {
         let process = started()
         process.hang(3000)

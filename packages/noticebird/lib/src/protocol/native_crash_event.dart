@@ -388,7 +388,16 @@ _Context? _attribute(NativeCrashRecord record, List<NativeRecordedRun> runs) {
           nextOf(crashed)?.startedAt,
         );
 
-  final engine = crashed == null ? null : _representative(crashed.engines);
+  final engine = crashed == null
+      ? null
+      : _representative(
+          crashed.engines,
+          // Of all reports only the watch's hang is of a run that went on and
+          // has the time it began: MetricKit's is the start of its period.
+          during: record.source == NativeReportSource.hangWatch
+              ? record.occurredAt
+              : null,
+        );
   if (crashed != null && engine != null) {
     return _Context(
       engine: engine,
@@ -434,10 +443,22 @@ NativeRecordedRun? _lastAlive(Iterable<NativeRecordedRun> runs) =>
 
 /// The engine that speaks for a run: one that delivered (the UI engine)
 /// wins over a headless one, and of several the one that wrote last, since a
-/// client that was closed left its record behind.
-NativeEngineRecord? _representative(List<NativeEngineRecord> engines) =>
-    _lastWritten(engines.where((engine) => engine.delivers)) ??
-    _lastWritten(engines);
+/// client that was closed left its record behind. Of a report of a moment
+/// [during] the run, one that started after it only when no other delivered.
+NativeEngineRecord? _representative(
+  List<NativeEngineRecord> engines, {
+  DateTime? during,
+}) {
+  final delivering = engines.where((engine) => engine.delivers);
+  return _lastWritten(
+        delivering.where(
+          (engine) =>
+              during == null || !(engine.startedAt?.isAfter(during) ?? false),
+        ),
+      ) ??
+      _lastWritten(delivering) ??
+      _lastWritten(engines);
+}
 
 /// The one of [engines] that wrote last, or null of none.
 NativeEngineRecord? _lastWritten(Iterable<NativeEngineRecord> engines) =>

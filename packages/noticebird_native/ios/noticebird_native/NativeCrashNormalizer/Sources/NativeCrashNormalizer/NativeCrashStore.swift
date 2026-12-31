@@ -475,9 +475,10 @@ final class NativeCrashStore {
             }
             .prefix(Swift.min(max, Self.maxInboxRecords))
         var claimed: [NativeCrashRecord] = []
-        for entry in claimable {
+        for var entry in claimable {
+            entry.claimedUntilMs = Self.add(nowMs, Self.claimLeaseMs)
             do {
-                try writeEntry(InboxEntry(record: entry.record, claimedUntilMs: Self.add(nowMs, Self.claimLeaseMs)))
+                try writeEntry(entry)
                 claimed.append(entry.record)
             } catch {
                 // Not leased, so not handed out: it stays claimable.
@@ -493,6 +494,8 @@ final class NativeCrashStore {
               entry.record.recordId == recordId
         else { return }
         if delivered {
+            // Its record was what told the hang apart from an untold one.
+            if let replaced = entry.replaces, let runId = entry.record.fields.runId { try markTold(replaced, of: runId) }
             removeItem(inboxURL(recordId))
             var seen = loadSeen()
             seen.add(recordId)
@@ -612,10 +615,9 @@ final class NativeCrashStore {
         for (run, open) in hung {
             let entries = loadInbox()
             var hang = open
-            if hang.reportable, entries.contains(where: { $0.replaces == hang.record.recordId }) {
-                // MetricKit told it; it may still be a crash's.
+            if entries.contains(where: { $0.replaces == hang.record.recordId }) {
                 hang = OpenHangFile(record: hang.record, reportable: false)
-                try? writeHang(run.runId, hang)
+                try? markTold(hang.record.recordId, of: run.runId)
             }
             // Recorded, or given to its crash, before the app was killed with
             // the file still there.
@@ -655,6 +657,13 @@ final class NativeCrashStore {
             if (try? writeEntry(entry)) != nil { claimable += 1 }
         }
         return claimable
+    }
+
+    /// MetricKit told the open hang [recordId] of [runId]: it is no report of its
+    /// own any more, but may still be a crash's.
+    private func markTold(_ recordId: String, of runId: String) throws {
+        guard let hang = loadHang(runId), hang.reportable, hang.record.recordId == recordId else { return }
+        try writeHang(runId, OpenHangFile(record: hang.record, reportable: false))
     }
 
     /// The one of the [hung] runs that [crash] is the end of: the run with its

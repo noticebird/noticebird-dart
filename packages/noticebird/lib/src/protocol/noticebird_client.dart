@@ -1101,7 +1101,8 @@ final class NoticebirdClient {
 
   /// Tells the collector that the context a native crash of this run would
   /// carry changed; it reads that context when it writes it. Not after
-  /// [close]: the collector may be another client's by then.
+  /// [close]: a collector serves one open client at a time, and this one may
+  /// be the next client's by then.
   void _updateNativeRun() {
     if (_closed) return;
     try {

@@ -31,7 +31,8 @@ before 0.11.0 is meant for release use.
   no longer carries that run's foreground state.
 - Of several engines that delivered in one run, the one that wrote last speaks
   for it: after a `close()` and a new start in one process, a crash goes to the
-  new start's session, route and trail.
+  new start's session, route and trail. A hang the SDK's watch saw goes to the
+  start it happened in.
 - `NoticebirdClient.close()` stops the native capture for this client: no hang
   is watched for after it. A crash after it is still reported by a later start,
   with the route and trail as they were at the close.
@@ -48,7 +49,7 @@ before 0.11.0 is meant for release use.
   and not for the runs before it either once it is turned off.
 - For an own `NativeCrashCollector`: `NativeCrashRecord.termination` and
   `mainThreadHang`, `NativeRecordedRun.aliveAt`,
-  `NativeEngineRecord.updatedAt`, `NativeRunState.diagnostics` and
+  `NativeEngineRecord.startedAt` and `updatedAt`, `NativeRunState.diagnostics` and
   `NativeEngineRecord.diagnostics` are new and optional, and
   `NativeRecordedRun.lastAliveAt` answers the run's last sign of life.
 - Breaking for an own `NativeCrashCollector`: `update` takes a function that

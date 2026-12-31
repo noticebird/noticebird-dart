@@ -16,12 +16,16 @@ class NoticebirdNativePlugin : FlutterPlugin {
     private var arrivals: EventChannel? = null
     private var sink: EventChannel.EventSink? = null
 
+    /** What this Flutter engine started: it may go away without a `stop`. */
+    private val engineIds = mutableSetOf<String>()
+
     override fun onAttachedToEngine(binding: FlutterPlugin.FlutterPluginBinding) {
         try {
             ProcessCollector.attach(binding.applicationContext)
             methods = MethodChannel(binding.binaryMessenger, METHOD_CHANNEL).also { channel ->
                 channel.setMethodCallHandler { call, result ->
                     try {
+                        if (call.method == "start") engineIds += call.engineId
                         ProcessCollector.onMethodCall(call, result)
                     } catch (_: Throwable) {
                         // The Dart side guards every call; an unanswered one
@@ -42,9 +46,11 @@ class NoticebirdNativePlugin : FlutterPlugin {
             methods?.setMethodCallHandler(null)
             arrivals?.setStreamHandler(null)
             sink?.let(ProcessCollector::removeSink)
+            engineIds.forEach(ProcessCollector::stop)
         } catch (_: Throwable) {
             // Reporting must never affect the host application.
         } finally {
+            engineIds.clear()
             methods = null
             arrivals = null
             sink = null

@@ -217,20 +217,18 @@ final class _Run {
     final used = <String>{};
     for (final (:image, :builds) in images.values) {
       final label = _labelOf(image);
-      SymbolFile? symbols;
-      String? reason;
-      try {
-        final found = await finder.symbolsOf(image);
-        // The server keeps the first file it gets for an image, so the
-        // engine's never goes without its lines, which Flutter publishes.
-        symbols =
-            image.isEngine &&
-                image.binary?.key != null &&
-                found?.detail != SymbolDetail.lines
-            ? await engine.symbolsOf(image)
-            : found;
-      } on CliFailure catch (failure) {
-        reason = failure.message;
+      var (best: symbols, :failure) = await finder.symbolsOf(image);
+      // Flutter publishes the engine's symbols with their lines, so names
+      // alone are not taken for it.
+      if (image.isEngine &&
+          image.binary?.key != null &&
+          symbols?.detail != SymbolDetail.lines) {
+        try {
+          symbols = await engine.symbolsOf(image);
+        } on CliFailure catch (unavailable) {
+          symbols = null;
+          failure = unavailable;
+        }
       }
       if (symbols != null) {
         uploads.add(
@@ -249,7 +247,9 @@ final class _Run {
         _out('Accepted without symbols: $label');
       } else {
         _missing++;
-        _err('Missing: $label. ${_sentence(reason ?? _remedy(image))}');
+        _err(
+          'Missing: $label. ${_sentence(failure?.message ?? _remedy(image))}',
+        );
       }
     }
     for (final name in _request.accepted.difference(used)) {

@@ -20,6 +20,10 @@ import java.util.concurrent.ScheduledExecutorService
 import java.util.concurrent.TimeUnit
 import java.util.concurrent.atomic.AtomicBoolean
 
+/** Which engine's capture a `start` or a `stop` is of. */
+internal val MethodCall.engineId: String
+    get() = (arguments as? Map<*, *>)?.get("engineId") as? String ?: ""
+
 /**
  * The one collector of this process, shared by every engine that registers
  * the plugin (a headless engine registers it again). The first registration
@@ -72,7 +76,7 @@ internal object ProcessCollector {
             "start" -> reply(result, fallback = emptyMap<String, Any>()) {
                 val arguments = call.arguments as? Map<*, *>
                 val started = ensureCore()?.start(
-                    engineId = arguments?.get("engineId") as? String ?: "",
+                    engineId = call.engineId,
                     strict = arguments?.get("strict") == true,
                     hangs = arguments?.get("hangs") == true,
                     diskWrites = arguments?.get("diskWrites") == true,
@@ -94,13 +98,8 @@ internal object ProcessCollector {
                 null
             }
             "stop" -> {
-                // On the main thread, whose answer to the hang watch this is too.
-                val atMs = SystemClock.uptimeMillis()
-                reply(result, fallback = null) {
-                    val engineId = (call.arguments as? Map<*, *>)?.get("engineId") as? String ?: ""
-                    emit(ensureCore()?.stop(engineId, atMs) ?: 0)
-                    null
-                }
+                stop(call.engineId)
+                reply(result, fallback = null) { null }
             }
             "disable" -> reply(result, fallback = null) {
                 ensureCore()?.disable()
@@ -108,6 +107,15 @@ internal object ProcessCollector {
             }
             else -> result.notImplemented()
         }
+    }
+
+    /**
+     * The engine [engineId] closed its client, or is gone. On the main thread,
+     * whose answer to the hang watch this is too.
+     */
+    fun stop(engineId: String) {
+        val atMs = SystemClock.uptimeMillis()
+        execute { emit(ensureCore()?.stop(engineId, atMs) ?: 0) }
     }
 
     fun addSink(sink: EventChannel.EventSink) {

@@ -30,6 +30,8 @@ public final class NoticebirdNativePlugin: NSObject, FlutterPlugin {
     private let methodChannel: FlutterMethodChannel
     private let eventChannel: FlutterEventChannel
     private let arrivals = ArrivalsStreamHandler()
+    /// What this Flutter engine started: it may go away without a `stop`.
+    private var engineIds = Set<String>()
 
     private init(methodChannel: FlutterMethodChannel, eventChannel: FlutterEventChannel) {
         self.methodChannel = methodChannel
@@ -53,6 +55,8 @@ public final class NoticebirdNativePlugin: NSObject, FlutterPlugin {
         methodChannel.setMethodCallHandler(nil)
         eventChannel.setStreamHandler(nil)
         arrivals.detach()
+        engineIds.forEach { Self.collector.stop(engineId: $0) {} }
+        engineIds.removeAll()
     }
 
     /// Every method replies, on the main thread; a failure replies with an
@@ -61,6 +65,7 @@ public final class NoticebirdNativePlugin: NSObject, FlutterPlugin {
         let arguments = call.arguments as? [String: Any] ?? [:]
         let reply: (Any?) -> Void = { value in DispatchQueue.main.async { result(value) } }
         let collector = Self.collector
+        let engineId = arguments["engineId"] as? String ?? ""
         switch call.method {
         case "start":
             let options = CaptureOptions(
@@ -69,7 +74,8 @@ public final class NoticebirdNativePlugin: NSObject, FlutterPlugin {
                 hangs: arguments["hangs"] as? Bool ?? false,
                 diskWrites: arguments["diskWrites"] as? Bool ?? false
             )
-            collector.start(options, engineId: arguments["engineId"] as? String ?? "") { reply($0) }
+            engineIds.insert(engineId)
+            collector.start(options, engineId: engineId) { reply($0) }
         case "claim":
             collector.claim(max: arguments["max"] as? Int ?? 0) { reply($0) }
         case "settle":
@@ -81,7 +87,7 @@ public final class NoticebirdNativePlugin: NSObject, FlutterPlugin {
             }
             collector.settle(recordId: recordId, delivered: delivered) { reply(nil) }
         case "stop":
-            collector.stop(engineId: arguments["engineId"] as? String ?? "") { reply(nil) }
+            collector.stop(engineId: engineId) { reply(nil) }
         case "disable":
             collector.disable { reply(nil) }
         default:

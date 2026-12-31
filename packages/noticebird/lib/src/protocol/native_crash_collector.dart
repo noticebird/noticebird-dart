@@ -11,12 +11,16 @@ import 'noticebird_config.dart';
 /// collector records its run; only an engine that calls
 /// [NoticebirdClient.reportNativeCrashes] delivers.
 ///
+/// A collector serves one open client at a time: the next client may have it
+/// once [NoticebirdClient.close] has stopped it.
+///
 /// Every member must be safe to call from any engine and must never throw
 /// into the host: the client guards each call as well, but an implementation
 /// that throws loses the report it was handling.
 abstract interface class NativeCrashCollector {
   /// Starts collection in this process (idempotent across engines) and
-  /// records [run] in the run ledger under the process's native run id.
+  /// records [run] in the run ledger under the process's native run id, until
+  /// [stop].
   Future<void> start(NativeRunInfo run);
 
   /// The route or trail of this engine's run changed. The collector persists
@@ -42,7 +46,8 @@ abstract interface class NativeCrashCollector {
 
   /// This engine's client closed ([NoticebirdClient.close]): its run is no
   /// longer kept up to date, and what the collector does by itself for this
-  /// engine, such as watching for hangs, stops until the next [start].
+  /// engine, such as watching for hangs, stops until the next [start], which
+  /// may be another client's.
   /// Reports stay for a later run, and the operating system still keeps those
   /// of a crash after this. Nothing is deleted.
   Future<void> stop();
@@ -237,6 +242,7 @@ final class NativeEngineRecord {
     this.breadcrumbs = const [],
     this.breadcrumbDrops = const BreadcrumbDrops(),
     this.diagnostics = const {},
+    this.startedAt,
     this.updatedAt,
   });
 
@@ -259,6 +265,9 @@ final class NativeEngineRecord {
   /// The app's diagnostics groups as [NativeRunState.diagnostics] gave them;
   /// the client checks them again before an event carries them.
   final Map<String, Map<String, Object?>> diagnostics;
+
+  /// When this engine started capture; null when that is not known.
+  final DateTime? startedAt;
 
   /// When the collector last wrote this record, and so a moment the run
   /// lived; null when that is not known.

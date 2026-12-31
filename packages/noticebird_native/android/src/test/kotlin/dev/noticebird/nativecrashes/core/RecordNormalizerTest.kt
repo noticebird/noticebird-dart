@@ -12,6 +12,8 @@ class RecordNormalizerTest {
     private val normalizer = RecordNormalizer(appPaths)
     private val runId = "9f1c2b7e5a4d4c3b8a1f0e9d8c7b6a59"
 
+    private fun run(pid: Int = 1) = RunRecord(runId, pid, startedAtMs = 0, appVersion = "1.4.0", appBuild = "140", debugBuild = false)
+
     private fun tombstoneWith(frames: ProtoWriter.() -> Unit): Tombstone = TombstoneParser.parse(
         ProtoWriter().apply {
             varint(1, 1)
@@ -237,7 +239,7 @@ class RecordNormalizerTest {
                 StackTraceElement("com.example.Foo", "-\$\$Nest\$mbaz", "Foo.kt", 7),
             )
         }
-        val record = normalizer.jvmCrash(error, strict = false, runId = runId, pid = 4312, nowMs = 3_000)
+        val record = normalizer.jvmCrash(error, strict = false, run = run(pid = 4312), nowMs = 3_000)
 
         assertEquals(RecordKind.CRASH, record.kind)
         assertEquals(RecordSource.JVM, record.source)
@@ -264,14 +266,14 @@ class RecordNormalizerTest {
         val error = StackOverflowError("é".repeat(2_000)).apply {
             stackTrace = Array(1_024) { StackTraceElement("com.example.Recursion", "call", "R.kt", it + 1) }
         }
-        val record = normalizer.jvmCrash(error, strict = false, runId = runId, pid = 1, nowMs = 1)
+        val record = normalizer.jvmCrash(error, strict = false, run = run(), nowMs = 1)
 
         assertEquals(64, record.frames.size)
         assertEquals(1024, record.exceptionMessage!!.length)
-        assertNull(normalizer.jvmCrash(error, strict = true, runId = runId, pid = 1, nowMs = 1).exceptionMessage)
+        assertNull(normalizer.jvmCrash(error, strict = true, run = run(), nowMs = 1).exceptionMessage)
         // A surrogate pair at the cut is not split.
         val emoji = RuntimeException("a" + "😀".repeat(600))
-        val cut = normalizer.jvmCrash(emoji, strict = false, runId = runId, pid = 1, nowMs = 1).exceptionMessage!!
+        val cut = normalizer.jvmCrash(emoji, strict = false, run = run(), nowMs = 1).exceptionMessage!!
         assertEquals(1023, cut.length)
         assertFalse(Character.isHighSurrogate(cut.last()))
     }
@@ -283,11 +285,11 @@ class RecordNormalizerTest {
 
             override fun getStackTrace(): Array<StackTraceElement> = throw IllegalStateException("no trace")
         }
-        val record = normalizer.jvmCrash(hostile, strict = false, runId = runId, pid = 1, nowMs = 1)
+        val record = normalizer.jvmCrash(hostile, strict = false, run = run(), nowMs = 1)
 
         assertNull(record.exceptionMessage)
         assertEquals(emptyList<RecordFrame>(), record.frames)
         assertTrue(RecordRules.EXCEPTION_CLASS.matches(record.exceptionClass!!))
-        assertNull(normalizer.jvmCrash(RuntimeException(""), strict = false, runId = runId, pid = 1, nowMs = 1).exceptionMessage)
+        assertNull(normalizer.jvmCrash(RuntimeException(""), strict = false, run = run(), nowMs = 1).exceptionMessage)
     }
 }

@@ -113,10 +113,11 @@ internal class RecordNormalizer(private val appPaths: AppPaths) {
         exitRecord(exit, RecordKind.CRASH, FrameAssembler(appPaths, arch = null))
 
     /**
-     * The JVM handler's record: class, message unless [strict], the throwing
-     * thread's frames as `{symbol: "<class>.<method>", line?}`.
+     * The JVM handler's record of a crash of [run]: class, message unless
+     * [strict], the throwing thread's frames as
+     * `{symbol: "<class>.<method>", line?}`.
      */
-    fun jvmCrash(error: Throwable, strict: Boolean, runId: String, pid: Int, nowMs: Long): NativeCrashRecord {
+    fun jvmCrash(error: Throwable, strict: Boolean, run: RunRecord, nowMs: Long): NativeCrashRecord {
         val trace = try {
             error.stackTrace
         } catch (_: Throwable) {
@@ -138,8 +139,10 @@ internal class RecordNormalizer(private val appPaths: AppPaths) {
             exceptionClass = Sanitize.exceptionClass(error.javaClass.name),
             exceptionMessage = message,
             frames = jvmFrames(trace),
-            runId = runId.takeIf { RecordRules.RUN_ID.matches(it) },
-            pid = pid.takeIf { it > 0 },
+            runId = run.runId,
+            pid = run.pid.takeIf { it > 0 },
+            appVersion = run.appVersion,
+            appBuild = run.appBuild,
         )
     }
 

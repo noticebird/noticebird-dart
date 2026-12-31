@@ -86,9 +86,10 @@ The command names the binary, its architecture and debug id, and what to do:
   them and pass them with `--symbols`. If there are none, name it:
   `--accept-missing libexample.so`. Its frames stay without names, and every
   run says so. There is no option that accepts everything.
-- **A binary that cannot be read**: it is damaged, or of a kind the command
-  does not know, so its debug id is unknown. Build the app again; one its maker
-  ships so is accepted by its name, like the one above.
+- **A binary that cannot be read**: a file in the app that starts as a native
+  binary but is damaged, or of a kind the command does not know, or that does
+  not open. Its debug id is unknown. Build the app again; one its maker ships
+  so is accepted by its name, like the one above.
 
 `names without lines` after a file means its symbols name the functions and
 not the lines, as Gradle's `.sym` files do.

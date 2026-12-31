@@ -188,7 +188,7 @@ internal class CaptureCore(
      */
     fun recordUncaught(thread: Thread, error: Throwable) {
         val options = recording ?: return
-        val record = options.normalizer.jvmCrash(error, options.strict, runId, platform.pid, platform.nowMs())
+        val record = options.normalizer.jvmCrash(error, options.strict, run, platform.nowMs())
         store.lockedOrNot(UNCAUGHT_LOCK_TIMEOUT_MS) { store.add(record) }
     }
 
@@ -281,16 +281,18 @@ internal class CaptureCore(
 
     /**
      * Starts recording: the run's `run.json` and the JVM handler. Each step
-     * that fails costs only itself — a run without `run.json` loses its
-     * attribution, a missing handler its JVM records — so `start` still
-     * replies once `state.json` is written.
+     * that fails costs only itself — a run without `run.json` its route and
+     * trail, a missing handler its JVM records — so `start` still replies once
+     * `state.json` is written.
      */
     private fun activate(state: CaptureState) {
         recording = Recording(strict = state.strict, hangs = state.hangs, normalizer = normalizer)
         try {
             if (!store.hasRun(runId)) store.writeRun(run)
         } catch (_: IOException) {
-            // The run's reports fall back to matching by version and time.
+            // A report that names the run is matched to no other. A JVM crash
+            // and a hang still say which build they are of; an exit does not,
+            // and is dropped.
         }
         try {
             platform.installUncaughtExceptionHandler(::recordUncaught)

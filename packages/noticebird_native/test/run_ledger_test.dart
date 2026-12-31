@@ -105,6 +105,7 @@ void main() {
           as Map<String, Object?>;
 
   RunLedger ledger({
+    DateTime Function()? clock,
     String runId = 'run-current',
     CrashPrivacyProfile profile = CrashPrivacyProfile.privacyDefault,
     Duration Function()? elapsed,
@@ -113,7 +114,7 @@ void main() {
     runId: runId,
     engineId: 'e1',
     run: _run(profile: profile),
-    clock: () => DateTime.utc(2026, 9, 25, 9),
+    clock: clock ?? () => DateTime.utc(2026, 9, 25, 9),
     elapsed: elapsed,
   );
 
@@ -580,6 +581,34 @@ void main() {
       file.writeAsStringSync(text);
       expect(read().aliveAt, isNull, reason: text);
       expect(read().lastAliveAt, written, reason: text);
+    }
+  });
+
+  test('the engine file keeps when the engine started, whatever is written '
+      'after', () {
+    writeRun('run-old', startedAtMs: 1000);
+    final startedAt = DateTime.utc(2026, 9, 25, 9);
+    var now = startedAt;
+    final entry = ledger(runId: 'run-old', clock: () => now)..recordStart();
+    now = now.add(const Duration(minutes: 5));
+    entry.markDelivering();
+    NativeEngineRecord read() => readRunLedger(
+      root,
+      currentRunId: 'x',
+      includeDebugBuilds: false,
+    ).single.engines.single;
+    expect(read().startedAt, startedAt);
+    expect(read().updatedAt, now);
+
+    final file = File('${root.path}/runs/run-old/engine-e1.json');
+    final json = jsonDecode(file.readAsStringSync()) as Map<String, Object?>;
+    for (final written in [
+      {...json}..remove('startedAtMs'),
+      {...json, 'startedAtMs': -1},
+    ]) {
+      file.writeAsStringSync(jsonEncode(written));
+      expect(read().startedAt, isNull);
+      expect(read().updatedAt, now);
     }
   });
 

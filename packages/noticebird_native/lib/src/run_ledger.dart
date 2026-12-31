@@ -25,6 +25,7 @@ final class RunLedger {
   }) : _directory = directory,
        _run = run,
        _clock = clock ?? DateTime.now,
+       _startedAt = (clock ?? DateTime.now)(),
        _elapsed = elapsed ?? _monotonic();
 
   /// The least time between two writes for a change of route or trail, and
@@ -38,6 +39,7 @@ final class RunLedger {
   final String engineId;
   final NativeRunInfo _run;
   final DateTime Function() _clock;
+  final DateTime _startedAt;
 
   /// Time that never jumps: a wall clock set back would hold up the writes.
   final Duration Function() _elapsed;
@@ -142,6 +144,7 @@ final class RunLedger {
         if (!drops.isEmpty) 'breadcrumbDrops': drops.toJson(),
         if (!_strict && state.diagnostics.isNotEmpty)
           'diagnostics': state.diagnostics,
+        'startedAtMs': _startedAt.toUtc().millisecondsSinceEpoch,
         'updatedAtMs': _clock().toUtc().millisecondsSinceEpoch,
       });
       if (utf8.encode(encoded).length <= maxEngineFileBytes ||
@@ -265,6 +268,7 @@ NativeEngineRecord? _readEngine(File file) {
           _readDrops(json['breadcrumbDrops']) +
           BreadcrumbDrops(stepsDropped: written.length - breadcrumbs.length),
       diagnostics: _readDiagnostics(json['diagnostics']),
+      startedAt: momentFromEpochMs(json['startedAtMs']),
       updatedAt: momentFromEpochMs(json['updatedAtMs']),
     );
   } catch (_) {

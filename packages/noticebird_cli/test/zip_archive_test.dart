@@ -25,7 +25,7 @@ void main() {
     isA<CliFailure>().having(
       (failure) => failure.message,
       'message',
-      'a.so cannot be taken out of some.zip.',
+      'the file a.so cannot be taken out of some.zip.',
     ),
   );
   final content = utf8.encode('some library, or what is left of it. ' * 40);

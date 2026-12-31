@@ -942,6 +942,78 @@ void main() {
       }
     });
 
+    test('a watched hang goes to the engine that delivered when it began, any '
+        'other report to the one that wrote last', () {
+      NativeEngineRecord engine(
+        String name, {
+        required int writtenAt,
+        int? startedAt,
+        bool delivers = true,
+      }) => NativeEngineRecord(
+        sessionId: 'session_of_engine_$name',
+        app: _crashedApp,
+        platform: _crashedPlatform,
+        delivers: delivers,
+        startedAt: startedAt == null
+            ? null
+            : _t0.add(Duration(minutes: startedAt)),
+        updatedAt: _t0.add(Duration(minutes: writtenAt)),
+      );
+      final headless = engine(
+        'headless',
+        startedAt: 0,
+        writtenAt: 60,
+        delivers: false,
+      );
+      final closed = engine('closed', startedAt: 1, writtenAt: 10);
+      final next = engine('next', startedAt: 20, writtenAt: 50);
+      String speaker(
+        int minute, {
+        NativeReportSource source = NativeReportSource.hangWatch,
+        NativeCrashKind kind = NativeCrashKind.hang,
+        List<NativeEngineRecord>? engines,
+      }) => _build(
+        _record(
+          source: source,
+          kind: kind,
+          occurredAt: _t0.add(Duration(minutes: minute)),
+          machException: null,
+          signal: null,
+          code: null,
+        ),
+        [
+          NativeRecordedRun(
+            runId: 'run-crashed',
+            startedAt: _t0,
+            appVersion: '1.3.0',
+            appBuild: '130',
+            engines: engines ?? [next, headless, closed],
+          ),
+        ],
+        privacyProfile: CrashPrivacyProfile.privacyDefault,
+      )!.sessionId.replaceFirst('session_of_engine_', '');
+
+      expect(speaker(5), 'closed');
+      expect(speaker(30), 'next');
+      expect(speaker(0), 'next', reason: 'none of them had started');
+      expect(
+        speaker(
+          5,
+          engines: [closed, engine('of_an_earlier_version', writtenAt: 50)],
+        ),
+        'of_an_earlier_version',
+        reason: 'when it started is not known',
+      );
+      // MetricKit's time is the start of the period, which says nothing.
+      expect(speaker(5, source: NativeReportSource.metricKit), 'next');
+      // A crash ends its run, so it is of the engine that was there last,
+      // whatever the clock did in between.
+      expect(
+        speaker(5, source: NativeReportSource.jvm, kind: NativeCrashKind.crash),
+        'next',
+      );
+    });
+
     test('a record whose run the ledger no longer holds is not guessed onto '
         'another run', () {
       final event = _build(

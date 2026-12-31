@@ -157,7 +157,7 @@ final class ZipArchive {
   }
 
   CliFailure _damaged(ZipEntry entry) => CliFailure(
-    '${entry.name.split('/').last} cannot be taken out of $shown.',
+    'the file ${entry.name.split('/').last} cannot be taken out of $shown.',
   );
 }
 

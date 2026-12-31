@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -81,6 +82,50 @@ void main() {
       SymbolDetail.lines,
       SymbolDetail.lines,
     ]);
+  });
+
+  group('without one of the three sections lines are read from, it has names '
+      'only', () {
+    /// [binary] with the name [section], where it stands whole, made [other].
+    Uint8List renamed(Uint8List binary, String section, String other) =>
+        latin1.encode(
+          latin1
+              .decode(binary)
+              .replaceAll(
+                '$section\x00',
+                other.padRight(section.length + 1, '\x00'),
+              ),
+        );
+
+    for (final name in ['info', 'abbrev', 'line']) {
+      test('$name, in an ELF file', () {
+        final file = renamed(
+          fixture('add-arm64.so.dbg'),
+          '.debug_$name',
+          '.other_$name',
+        );
+        expect(read(file).single!.symbols, SymbolDetail.names);
+      });
+
+      test('$name, or no bytes in it, in a dSYM', () {
+        final dsym = arm64Of(fixture('Add.dwarf'));
+        final file = renamed(dsym, '__debug_$name', '__other_$name');
+        expect(read(file).single!.symbols, SymbolDetail.names);
+
+        final section = latin1.decode(dsym).indexOf('__debug_$name\x00');
+        dsym.fillRange(section + 40, section + 48, 0);
+        expect(read(dsym).single!.symbols, SymbolDetail.names);
+      });
+    }
+
+    test('the old compressed form is none of them', () {
+      final file = renamed(
+        renamed(fixture('add-arm64.so.dbg'), '.debug_line', '.other_line'),
+        '.debug_abbrev',
+        '.zdebug_line',
+      );
+      expect(read(file).single!.symbols, SymbolDetail.names);
+    });
   });
 
   test('a thin Mach-O file is one image', () {

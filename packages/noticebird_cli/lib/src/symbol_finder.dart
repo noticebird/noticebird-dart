@@ -12,6 +12,10 @@ import 'zip_archive.dart';
 /// A file with the symbols of one shipped image.
 typedef SymbolFile = ({File file, SymbolDetail detail});
 
+/// The best symbols of an image there are, and what could not be read on the
+/// way: the reason when there are none.
+typedef SymbolSearch = ({SymbolFile? best, CliFailure? failure});
+
 /// Finds, in the folders of a build, the file that belongs to an image or a
 /// mapping id. Where a build puts such files changes with every Gradle and
 /// Xcode release, and the folder keeps those of earlier builds, so a file is
@@ -68,15 +72,22 @@ final class SymbolFinder {
         );
         _archives.add(archive);
         for (final entry in archive.files) {
-          if (_archivedMapping.hasMatch(entry.path) &&
-              _isMapping(await entry.head(_headBytes))) {
-            await _keepMapping(entry);
+          if (_archivedMapping.hasMatch(entry.path)) {
+            await _addArchivedMapping(entry);
           }
         }
       } on CliFailure {
         // Some other tool's archive, or a damaged one: what it would have held
         // is missed by the build it belongs to.
       }
+    }
+  }
+
+  Future<void> _addArchivedMapping(StoredFile entry) async {
+    try {
+      if (_isMapping(await entry.head(_headBytes))) await _keepMapping(entry);
+    } on CliFailure {
+      // Damaged: the build it belongs to misses it, and no other does.
     }
   }
 
@@ -117,40 +128,51 @@ final class SymbolFinder {
   /// The R8 mapping with this id, or null.
   SymbolFile? mapping(String id) => _mappings[id];
 
-  /// The best symbols of [image] there are, or null: a file on its own
-  /// before one in an archive, unless the archive knows the lines and the
-  /// file does not. Throws a [CliFailure] when an archive has the file and it
-  /// is damaged there.
-  Future<SymbolFile?> symbolsOf(ShippedImage image) async {
+  /// The symbols of [image]: a file on its own before one in an archive,
+  /// unless the archive knows the lines and the file does not.
+  Future<SymbolSearch> symbolsOf(ShippedImage image) async {
     final key = image.binary?.key;
-    if (key == null) return null;
+    if (key == null) return (best: null, failure: null);
+    CliFailure? failure;
     for (final archive in _archives) {
       if (_symbols[key]?.detail == SymbolDetail.lines) break;
-      for (final (key, found) in await symbolsIn(
+      final (:found, failure: missed) = await symbolsIn(
         archive,
         image.name,
         _scratch,
-      )) {
-        _keep(key, found);
+      );
+      for (final (key, symbols) in found) {
+        _keep(key, symbols);
       }
+      failure ??= missed;
     }
-    return _symbols[key];
+    return (best: _symbols[key], failure: failure);
   }
 }
 
 /// The symbol files of images called [name] in [archive]: `libapp.so`, the
 /// `libapp.so.sym` and `libapp.so.dbg` Gradle makes of it, or the file in a
-/// dSYM.
-Future<List<(ImageKey, SymbolFile)>> symbolsIn(
+/// dSYM. Of those that are damaged, which may be of another build or
+/// architecture, the first is the failure.
+Future<({List<(ImageKey, SymbolFile)> found, CliFailure? failure})> symbolsIn(
   ZipArchive archive,
   String name,
   Scratch scratch,
-) async => [
-  for (final entry in archive.files)
-    if ({name, '$name.sym', '$name.dbg'}.contains(entry.name))
-      if (BinaryImage.startsBinary(await entry.head(BinaryImage.headBytes)))
-        ..._symbolsInFile(await entry.onDisk(scratch)),
-];
+) async {
+  final found = <(ImageKey, SymbolFile)>[];
+  CliFailure? failure;
+  for (final entry in archive.files) {
+    if (!{name, '$name.sym', '$name.dbg'}.contains(entry.name)) continue;
+    try {
+      if (BinaryImage.startsBinary(await entry.head(BinaryImage.headBytes))) {
+        found.addAll(_symbolsInFile(await entry.onDisk(scratch)));
+      }
+    } on CliFailure catch (damaged) {
+      failure ??= damaged;
+    }
+  }
+  return (found: found, failure: failure);
+}
 
 /// The symbols [file] holds. What cannot be read in it is left out: the image
 /// it belongs to is then missed, which names it.

@@ -130,6 +130,9 @@ class JvmCrashHandlerTest {
         assertEquals("bad argument", record.exceptionMessage)
         assertEquals(runIdOf(1), record.runId)
         assertEquals(4312, record.pid)
+        // The build it is of, so it can be told also without its run's file.
+        assertEquals("1.4.0", record.appVersion)
+        assertEquals("140", record.appBuild)
         assertEquals(1, previous.calls.size)
 
         // The inbox cannot be written: the record is lost, the chain is not.
