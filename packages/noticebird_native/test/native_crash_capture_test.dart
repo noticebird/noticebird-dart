@@ -267,7 +267,7 @@ void main() {
   test('on the web and desktop nothing crosses the channel', () async {
     final collector = capture(supported: false);
     await collector.start(run());
-    collector.update(const NativeRunState(routeTemplate: '/x'));
+    collector.update(() => const NativeRunState(routeTemplate: '/x'));
     final batches = await collector.claimed().toList();
 
     expect(native.calls, isEmpty);
@@ -351,7 +351,7 @@ void main() {
     native.failStart = true;
     final collector = capture();
     await collector.start(run());
-    collector.update(const NativeRunState(routeTemplate: '/x'));
+    collector.update(() => const NativeRunState(routeTemplate: '/x'));
     final batches = await collector.claimed().toList();
     expect(batches.single.records, isEmpty);
     expect(root.listSync(), isEmpty);

@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:noticebird_protocol/feedback.dart';
 import 'package:noticebird_protocol/noticebird_protocol.dart';
 
+import '../breadcrumbs/run_trail.dart';
 import '../feedback/feedback_capture.dart';
 import '../feedback/feedback_config.dart';
 import '../feedback/feedback_draft.dart';
@@ -121,6 +122,16 @@ final class NoticebirdClient {
   /// of the buffer are the ones the next event carries.
   int _recorded = 0;
   int _sentThrough = 0;
+
+  /// What a native crash of this run would carry of its steps; null where it
+  /// carries none: without a collector, under `regulatedStrict`, and with no
+  /// [NoticebirdConfig.maxBreadcrumbs].
+  late final RunTrail? _runTrail =
+      _config.nativeCrashes == null ||
+          _config.privacyProfile == CrashPrivacyProfile.regulatedStrict ||
+          _config.maxBreadcrumbs == 0
+      ? null
+      : RunTrail(maxSteps: _config.maxBreadcrumbs);
   final List<_WrittenEvent> _pending = [];
 
   /// Per error captured within the deduplication window
@@ -205,16 +216,16 @@ final class NoticebirdClient {
         return;
       }
       if (step == null) return;
-      _breadcrumbs.add(
-        TypedBreadcrumb(
-          at: step.at.toUtc(),
-          message: cutText(step.message, maxBufferedMessageLength),
-          action: step.action,
-          category: step.category,
-          level: step.level,
-          details: Map.unmodifiable(step.details),
-        ),
+      final recorded = TypedBreadcrumb(
+        at: step.at.toUtc(),
+        message: cutText(step.message, maxBufferedMessageLength),
+        action: step.action,
+        category: step.category,
+        level: step.level,
+        details: Map.unmodifiable(step.details),
       );
+      _breadcrumbs.add(recorded);
+      _runTrail?.add(recorded);
       _recorded++;
       while (_breadcrumbs.length > _config.breadcrumbBuffer) {
         _breadcrumbs.removeAt(0);
@@ -237,6 +248,7 @@ final class NoticebirdClient {
   void clearBreadcrumbs() {
     try {
       _breadcrumbs.clear();
+      _runTrail?.clear();
       // Nothing recorded so far is left to send. Counted on rather than reset,
       // so an event in flight cannot mark later breadcrumbs as sent.
       _sentThrough = _recorded;
@@ -828,7 +840,6 @@ final class NoticebirdClient {
         if (event.exception.type != 'LiveBreadcrumbSync' &&
             carriedThrough > _sentThrough) {
           _sentThrough = carriedThrough;
-          _updateNativeRun();
         }
         return CaptureResult(CaptureOutcome.sent, eventId: event.eventId);
       } catch (failure) {
@@ -1062,26 +1073,23 @@ final class NoticebirdClient {
     }
   }
 
-  /// Hands the collector the context a native crash of this run would carry;
-  /// it persists a debounced snapshot. No trail under `regulatedStrict`.
+  /// Tells the collector that the context a native crash of this run would
+  /// carry changed; it reads that context when it writes it.
   void _updateNativeRun() {
-    final collector = _config.nativeCrashes;
-    if (collector == null) return;
     try {
-      final trail =
-          _config.privacyProfile == CrashPrivacyProfile.regulatedStrict
-          ? null
-          : _eventBreadcrumbs();
-      collector.update(
-        NativeRunState(
-          routeTemplate: _routeTemplate,
-          breadcrumbs: trail?.steps ?? const [],
-          breadcrumbDrops: trail?.drops ?? const BreadcrumbDrops(),
-        ),
-      );
+      _config.nativeCrashes?.update(_nativeRunState);
     } catch (_) {
       // Reporting must never affect the host application.
     }
+  }
+
+  NativeRunState _nativeRunState() {
+    final trail = _runTrail?.read(_sanitizedBreadcrumb);
+    return NativeRunState(
+      routeTemplate: _routeTemplate,
+      breadcrumbs: trail?.steps ?? const [],
+      breadcrumbDrops: trail?.drops ?? const BreadcrumbDrops(),
+    );
   }
 
   Future<List<CaptureResult>> _deliverNativeBatch(

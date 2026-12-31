@@ -196,9 +196,9 @@ final class _FakeCollector implements NativeCrashCollector {
   }
 
   @override
-  void update(NativeRunState state) {
+  void update(NativeRunState Function() state) {
     if (throwOnUpdate != null) throw throwOnUpdate!;
-    updates.add(state);
+    updates.add(state());
   }
 
   @override
@@ -1180,11 +1180,20 @@ void main() {
       expect(collector.updates.last.routeTemplate, '/home');
     });
 
-    test('a sent Dart event clears the trail the collector holds', () async {
+    test('the trail is the run\'s: a step a sent event carried stays, until '
+        'the host clears it', () async {
       final collector = _FakeCollector();
-      final reporter = client(collector)
-        ..addBreadcrumb('Opened page', action: 'home.open');
+      final reporter = client(collector);
+      for (var index = 0; index < 10; index++) {
+        reporter.addBreadcrumb('Step $index');
+      }
       await reporter.captureException(StateError('x'), StackTrace.empty);
+      reporter.addBreadcrumb('Step 10');
+      expect(collector.updates.last.breadcrumbs.map((step) => step.message), [
+        for (var index = 0; index <= 10; index++) 'Step $index',
+      ]);
+
+      reporter.clearBreadcrumbs();
       expect(collector.updates.last.breadcrumbs, isEmpty);
     });
   });
@@ -1256,7 +1265,7 @@ final class _NeverClaims implements NativeCrashCollector {
   Future<void> start(NativeRunInfo run) async {}
 
   @override
-  void update(NativeRunState state) {}
+  void update(NativeRunState Function() state) {}
 
   @override
   Stream<NativeCrashBatch> claimed({int max = 10}) =>

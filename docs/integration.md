@@ -813,6 +813,11 @@ is dropped even when a later release run delivers it.
 - The **crashed run's** app, platform, session, route and trail — not the
   current run's; the app may have been updated since. A report that matches
   no known build is dropped rather than filed under the wrong release.
+- The **trail of the whole run**: also the steps an earlier event of that run
+  carried, up to at most 500 ms before the end, a run stuck in an endless loop
+  included. At most 50 steps and 10 KiB: the last two steps of each of the ten
+  actions seen last come first, then the newest steps, so one state holder that
+  keeps emitting never pushes out the last state of the others.
 - `native`: kind, source, Mach exception, signal, codes, and the crashed
   thread's frames as image offsets with each image's file name, debug id,
   architecture and in-app flag. No absolute addresses, registers, other

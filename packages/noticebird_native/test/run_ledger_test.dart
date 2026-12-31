@@ -1,5 +1,7 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
+import 'dart:isolate';
 
 import 'package:noticebird/noticebird.dart';
 import 'package:noticebird_native/src/run_ledger.dart';
@@ -35,6 +37,28 @@ TypedBreadcrumb _crumb(int index) => TypedBreadcrumb(
   level: BreadcrumbLevel.info,
   details: {'feature': 'f' * 40, 'operation': 'o' * 40, 'component': 'c' * 40},
 );
+
+/// A run whose event loop never turns again: each microtask records a step and
+/// schedules the next, so no timer fires.
+void _stuckInMicrotasks(({String directory, SendPort started}) run) {
+  final entry = RunLedger(
+    directory: Directory(run.directory),
+    runId: 'run-current',
+    engineId: 'e1',
+    run: _run(),
+  )..recordStart();
+  final steps = <TypedBreadcrumb>[];
+  void step() {
+    steps.add(TypedBreadcrumb(at: DateTime.now().toUtc(), message: 'Emitted'));
+    if (steps.length > CrashEvent.maxBreadcrumbs) steps.removeAt(0);
+    entry.update(() => NativeRunState(breadcrumbs: steps));
+    sleep(const Duration(milliseconds: 1));
+    scheduleMicrotask(step);
+  }
+
+  run.started.send(null);
+  scheduleMicrotask(step);
+}
 
 void main() {
   late Directory root;
@@ -78,12 +102,14 @@ void main() {
   RunLedger ledger({
     String runId = 'run-current',
     CrashPrivacyProfile profile = CrashPrivacyProfile.privacyDefault,
+    Duration Function()? elapsed,
   }) => RunLedger(
     directory: root,
     runId: runId,
     engineId: 'e1',
     run: _run(profile: profile),
     clock: () => DateTime.utc(2026, 9, 25, 9),
+    elapsed: elapsed,
   );
 
   test('start writes the engine record at once, atomically', () {
@@ -106,33 +132,82 @@ void main() {
     expect(leftovers, isEmpty);
   });
 
-  test('updates are debounced for 500 ms, trailing', () {
+  test('a change is written at once when the last write is 500 ms ago, and '
+      'otherwise when that has passed, whatever changes meanwhile', () {
     fakeAsync((async) {
-      final entry = ledger()..recordStart();
-      entry.update(
-        NativeRunState(routeTemplate: '/a', breadcrumbs: [_crumb(1)]),
-      );
+      final entry = ledger(elapsed: () => async.elapsed)..recordStart();
+      var state = NativeRunState(routeTemplate: '/a', breadcrumbs: [_crumb(1)]);
+      Object? written() => engineJson('run-current', 'e1')['routeTemplate'];
+
       async.elapse(const Duration(milliseconds: 300));
-      entry.update(
-        NativeRunState(
-          routeTemplate: '/b',
-          breadcrumbs: [_crumb(1), _crumb(2)],
-        ),
+      entry.update(() => state);
+      async.elapse(const Duration(milliseconds: 199));
+      state = NativeRunState(
+        routeTemplate: '/b',
+        breadcrumbs: [_crumb(1), _crumb(2)],
       );
-      async.elapse(const Duration(milliseconds: 499));
-      expect(engineJson('run-current', 'e1')['routeTemplate'], isNull);
+      entry.update(() => state);
+      expect(written(), isNull);
 
       async.elapse(const Duration(milliseconds: 1));
-      final json = engineJson('run-current', 'e1');
-      expect(json['routeTemplate'], '/b');
-      expect(json['breadcrumbs'], hasLength(2));
+      expect(written(), '/b', reason: 'the later change did not put it off');
+      expect(engineJson('run-current', 'e1')['breadcrumbs'], hasLength(2));
+
+      async.elapse(const Duration(milliseconds: 500));
+      state = const NativeRunState(routeTemplate: '/c');
+      entry.update(() => state);
+      expect(written(), '/c', reason: 'written by the call itself');
+      expect(async.pendingTimers, isEmpty);
     });
+  });
+
+  test(
+    'a change the state itself makes while it is written writes no more',
+    () {
+      fakeAsync((async) {
+        final entry = ledger(elapsed: () => async.elapsed)..recordStart();
+        var reads = 0;
+        NativeRunState state() {
+          reads++;
+          entry.update(state);
+          return const NativeRunState(routeTemplate: '/a');
+        }
+
+        async.elapse(const Duration(seconds: 1));
+        entry.update(state);
+        async.elapse(const Duration(seconds: 10));
+        expect(reads, 1);
+      });
+    },
+  );
+
+  test('a run stuck in microtasks leaves its steps up to 500 ms before it was '
+      'killed', () async {
+    final started = ReceivePort();
+    final stopped = ReceivePort();
+    final isolate = await Isolate.spawn(_stuckInMicrotasks, (
+      directory: root.path,
+      started: started.sendPort,
+    ), onExit: stopped.sendPort);
+    await started.first;
+    await Future<void>.delayed(const Duration(milliseconds: 1800));
+    final killedAt = DateTime.now().toUtc();
+    isolate.kill(priority: Isolate.immediate);
+    await stopped.first.timeout(const Duration(seconds: 10));
+
+    final steps = engineJson('run-current', 'e1')['breadcrumbs']! as List;
+    final last = DateTime.parse((steps.last as Map)['at'] as String);
+    expect(
+      killedAt.difference(last),
+      // The interval, and room for a machine that is busy.
+      lessThan(RunLedger.writeInterval + const Duration(milliseconds: 200)),
+    );
   });
 
   test('a lifecycle change and delivery are written at once', () {
     fakeAsync((async) {
       final entry = ledger()..recordStart(foreground: true);
-      entry.update(const NativeRunState(routeTemplate: '/pending'));
+      entry.update(() => const NativeRunState(routeTemplate: '/pending'));
       entry.setForeground(false);
       var json = engineJson('run-current', 'e1');
       expect(json['foreground'], isFalse);
@@ -148,7 +223,9 @@ void main() {
     final entry = ledger()..recordStart();
     entry
       ..update(
-        NativeRunState(breadcrumbs: [for (var i = 0; i < 50; i++) _crumb(i)]),
+        () => NativeRunState(
+          breadcrumbs: [for (var i = 0; i < 50; i++) _crumb(i)],
+        ),
       )
       ..flush();
     final file = File('${root.path}/runs/run-current/engine-e1.json');
@@ -169,7 +246,7 @@ void main() {
     final entry = ledger()..recordStart();
     entry
       ..update(
-        NativeRunState(
+        () => NativeRunState(
           breadcrumbs: [_crumb(1)],
           breadcrumbDrops: const BreadcrumbDrops(
             detailsDropped: 2,
@@ -199,7 +276,9 @@ void main() {
     final entry = ledger(profile: CrashPrivacyProfile.regulatedStrict)
       ..recordStart();
     entry
-      ..update(NativeRunState(routeTemplate: '/home', breadcrumbs: [_crumb(1)]))
+      ..update(
+        () => NativeRunState(routeTemplate: '/home', breadcrumbs: [_crumb(1)]),
+      )
       ..flush();
 
     final json = engineJson('run-current', 'e1');
@@ -325,7 +404,7 @@ void main() {
 
     ledger()
       ..recordStart()
-      ..update(NativeRunState(breadcrumbs: [_crumb(1)]))
+      ..update(() => NativeRunState(breadcrumbs: [_crumb(1)]))
       ..flush();
     final written = engineJson('run-current', 'e1');
     expect(written['version'], 1);

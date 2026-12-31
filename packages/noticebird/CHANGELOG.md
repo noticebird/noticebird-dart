@@ -1,3 +1,16 @@
+## 0.11.0
+
+- A native crash carries the trail of its whole run: a step an earlier sent
+  event carried stays in it. Until now every sent event emptied the trail the
+  collector kept, so a crash after a handled error arrived without the steps
+  before it.
+- In that trail the last two steps of each of the ten actions seen last come
+  before older steps, within 10 KiB: one action that repeats without end no
+  longer pushes out the last known state of the others.
+- Breaking for an own `NativeCrashCollector`: `update` takes a function that
+  answers the `NativeRunState`, which the collector calls when it writes. The
+  trail is no longer made anew for every breadcrumb.
+
 ## 0.10.1
 
 Moves with `noticebird_flutter` and `noticebird_native` 0.10.1, whose examples

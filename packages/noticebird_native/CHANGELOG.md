@@ -1,3 +1,10 @@
+## 0.11.0
+
+- The steps up to at most 500 ms before the end of a run are kept, also when
+  the app is stuck: a change is written at once when the last write is 500 ms
+  ago. Until now each change put the write off by 500 ms, so a steady stream of
+  steps, or an endless loop, left the run without its last ones.
+
 ## 0.10.1
 
 - The example imports `package:material_ui/material_ui.dart`, since Flutter

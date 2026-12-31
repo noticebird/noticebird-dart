@@ -773,4 +773,4 @@ Native capture: implement `NativeCrashCollector` with a fake that emits
 | Feedback is `FeedbackRejected(noStore)` offline | No feedback store: on the web, under `regulatedStrict` or in a `background` start without one of your own. |
 | Feedback is `FeedbackRejected(strictProject)` | The project is `regulatedStrict` and the client's config is not: configure the same profile. |
 | Native crashes never arrive | No `nativeCrashes` at the UI start (or a client built without the start that never calls `reportNativeCrashes()`), crash uploads are off, it is a debug build without `includeDebugBuilds`, or the crash was on iOS 14 / below Android API 30 (JVM crashes excepted). |
-| A native crash arrives with no trail | Under `regulatedStrict` none is persisted; otherwise the crash came within 500 ms of the last change, or before Dart started. |
+| A native crash arrives with no trail | Under `regulatedStrict` none is persisted; otherwise the run recorded no step before its last 500 ms, or died before Dart started. |

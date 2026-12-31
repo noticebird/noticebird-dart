@@ -20,9 +20,11 @@ abstract interface class NativeCrashCollector {
   Future<void> start(NativeRunInfo run);
 
   /// The route or trail of this engine's run changed. The collector persists
-  /// a debounced snapshot, so a native crash of this run can carry it. Never
-  /// blocks.
-  void update(NativeRunState state);
+  /// it, so a native crash of this run can carry it, and calls [state] each
+  /// time it does: at once when it last wrote long enough ago, otherwise a
+  /// moment later. A run that never yields to its event loop again therefore
+  /// still leaves its steps behind.
+  void update(NativeRunState Function() state);
 
   /// Claims reports of earlier runs for delivery by this engine, which the
   /// ledger then records as the delivering one.

@@ -156,7 +156,7 @@ final class NativeCrashCapture implements NativeCrashCollector {
   }
 
   @override
-  void update(NativeRunState state) {
+  void update(NativeRunState Function() state) {
     try {
       _ledger?.update(state);
     } catch (_) {

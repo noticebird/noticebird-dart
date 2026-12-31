@@ -107,7 +107,7 @@ class _CrashLabPageState extends State<CrashLabPage> {
       action: action,
       category: 'ui',
     );
-    // Give the ledger's debounced write time to land before the process dies.
+    // Give the ledger's next write time to land before the process dies.
     Future<void>.delayed(const Duration(seconds: 1), crash);
   }
 

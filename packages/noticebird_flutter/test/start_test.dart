@@ -500,7 +500,7 @@ final class _Collector implements NativeCrashCollector {
   Future<void> start(NativeRunInfo run) async {}
 
   @override
-  void update(NativeRunState state) {}
+  void update(NativeRunState Function() state) {}
 
   @override
   Stream<NativeCrashBatch> claimed({int max = 10}) {

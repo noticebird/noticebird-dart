@@ -8,10 +8,10 @@ import 'package:noticebird/noticebird.dart';
 /// of the whole ledger.
 ///
 /// The native side writes each run's `run.json` at plugin registration; every
-/// engine writes its own `engine-<id>.json` beside it: at start, debounced on
-/// every change of route or trail, and at once when the app's lifecycle state
-/// changes or the engine starts delivering — the moments a process is most
-/// likely to be killed next.
+/// engine writes its own `engine-<id>.json` beside it: at start, on a change of
+/// route or trail (at most once per [writeInterval]), and at once when the
+/// app's lifecycle state changes or the engine starts delivering — the
+/// moments a process is most likely to be killed next.
 final class RunLedger {
   RunLedger({
     required Directory directory,
@@ -19,11 +19,15 @@ final class RunLedger {
     required this.engineId,
     required NativeRunInfo run,
     DateTime Function()? clock,
+    Duration Function()? elapsed,
   }) : _directory = directory,
        _run = run,
-       _clock = clock ?? DateTime.now;
+       _clock = clock ?? DateTime.now,
+       _elapsed = elapsed ?? _monotonic();
 
-  static const debounce = Duration(milliseconds: 500);
+  /// The least time between two writes for a change of route or trail, and
+  /// so the most a killed run loses of its steps.
+  static const writeInterval = Duration(milliseconds: 500);
   static const maxEngineFileBytes = 16 * 1024;
   static const _version = 1;
 
@@ -32,10 +36,20 @@ final class RunLedger {
   final String engineId;
   final NativeRunInfo _run;
   final DateTime Function() _clock;
-  NativeRunState _state = const NativeRunState();
+
+  /// Time that never jumps: a wall clock set back would hold up the writes.
+  final Duration Function() _elapsed;
+  NativeRunState Function() _state = NativeRunState.new;
   bool? _foreground;
   bool _delivers = false;
   Timer? _pending;
+  Duration? _writtenAt;
+  bool _writing = false;
+
+  static Duration Function() _monotonic() {
+    final watch = Stopwatch()..start();
+    return () => watch.elapsed;
+  }
 
   bool get _strict =>
       _run.privacyProfile == CrashPrivacyProfile.regulatedStrict;
@@ -49,11 +63,23 @@ final class RunLedger {
     _writeNow();
   }
 
-  /// Keeps [state] and writes it once changes have settled for [debounce].
-  void update(NativeRunState state) {
+  /// The run changed: writes what [state] answers now when the last write is
+  /// [writeInterval] ago, and otherwise once that has passed. An overdue
+  /// write is this call's own, whatever timer is set, because a timer never
+  /// fires in a run that is stuck in microtasks.
+  void update(NativeRunState Function() state) {
     _state = state;
-    _pending?.cancel();
-    _pending = Timer(debounce, _writeNow);
+    // A change [state] itself makes waits for the next one.
+    if (_writing) return;
+    final writtenAt = _writtenAt;
+    final wait = writtenAt == null
+        ? Duration.zero
+        : writeInterval - (_elapsed() - writtenAt);
+    if (wait <= Duration.zero) {
+      _writeNow();
+    } else {
+      _pending ??= Timer(wait, _writeNow);
+    }
   }
 
   /// A lifecycle change is written at once, with whatever state is pending.
@@ -73,27 +99,34 @@ final class RunLedger {
   void _writeNow() {
     _pending?.cancel();
     _pending = null;
+    _writtenAt = _elapsed();
+    _writing = true;
     try {
       final file = _engineFile;
       file.parent.createSync(recursive: true);
       final temporary = File('${file.path}.tmp');
-      temporary.writeAsStringSync(_encode(), flush: true);
+      // Not flushed to the disk: what the kernel holds survives the death of
+      // the process, and this runs on the app's main thread.
+      temporary.writeAsStringSync(_encode());
       temporary.renameSync(file.path);
     } catch (_) {
       // A ledger that cannot be written costs the next report its trail.
+    } finally {
+      _writing = false;
     }
   }
 
   String _encode() {
+    final state = _state();
     final breadcrumbs = _strict
         ? <TypedBreadcrumb>[]
-        : [..._state.breadcrumbs.take(CrashEvent.maxBreadcrumbs)];
+        : [...state.breadcrumbs.take(CrashEvent.maxBreadcrumbs)];
     while (true) {
       final drops = _strict
           ? const BreadcrumbDrops()
-          : _state.breadcrumbDrops +
+          : state.breadcrumbDrops +
                 BreadcrumbDrops(
-                  stepsDropped: _state.breadcrumbs.length - breadcrumbs.length,
+                  stepsDropped: state.breadcrumbs.length - breadcrumbs.length,
                 );
       final encoded = jsonEncode({
         'version': _version,
@@ -101,7 +134,7 @@ final class RunLedger {
         'app': _run.app.toJson(),
         'platform': _run.platform.toJson(),
         'delivers': _delivers,
-        if (_state.routeTemplate != null) 'routeTemplate': _state.routeTemplate,
+        if (state.routeTemplate != null) 'routeTemplate': state.routeTemplate,
         if (_foreground != null) 'foreground': _foreground,
         'breadcrumbs': [for (final crumb in breadcrumbs) crumb.toJson()],
         if (!drops.isEmpty) 'breadcrumbDrops': drops.toJson(),
