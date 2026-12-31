@@ -908,6 +908,7 @@ Native capture: implement `NativeCrashCollector` with a fake that emits
 | `FeedbackConfig` or `FeedbackKind` is not found | They are in `package:noticebird_flutter/feedback.dart`, not the main library. |
 | Feedback is `FeedbackRejected(noStore)` offline | No feedback store: on the web, under `regulatedStrict` or in a `background` start without one of your own. |
 | Feedback is `FeedbackRejected(strictProject)` | The project is `regulatedStrict` and the client's config is not: configure the same profile. |
+| Nothing arrives from a macOS app, or from an Android release build | The app may not use the network: `com.apple.security.network.client` in both files of `macos/Runner/*.entitlements`, `android.permission.INTERNET` in `android/app/src/main/AndroidManifest.xml`. A new Flutter app has neither. |
 | Native crashes never arrive | No `nativeCrashes` at the UI start (or a client built without the start that never calls `reportNativeCrashes()`), crash uploads are off, it is a debug build without `includeDebugBuilds`, or the crash was on iOS 14 / below Android API 30 (JVM crashes excepted). |
 | A native crash on iOS is not there yet | MetricKit delivers after a next launch, sometimes only with its daily delivery. |
 | A native crash shows files and offsets, no functions | The build's symbols were not uploaded: `dart run noticebird_cli upload-symbols` in the pipeline that built it. |

@@ -101,6 +101,27 @@ navigatorObservers: [
 A page is known by the name of its route, so name routes, and by their pattern
 (`/lists/:listId`). With a router, see `describe` in §3.
 
+### Let the app reach the network
+
+Two platforms block it in a new Flutter app, and nothing arrives until you allow
+it:
+
+- **macOS**: the app sandbox. Put this in `macos/Runner/DebugProfile.entitlements`
+  and in `macos/Runner/Release.entitlements`:
+
+  ```xml
+  <key>com.apple.security.network.client</key>
+  <true/>
+  ```
+
+- **Android, in a release build**: Flutter gives the permission to a debug and a
+  profile build only. Put this in `android/app/src/main/AndroidManifest.xml`,
+  above `<application>`:
+
+  ```xml
+  <uses-permission android:name="android.permission.INTERNET"/>
+  ```
+
 ### Upload the symbols of each release
 
 Without its symbols, a native crash names files and offsets, and no functions.
