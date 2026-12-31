@@ -169,6 +169,7 @@ final class ResumableUpload {
     // The ticket has expired, the object is there already, or the store no
     // longer knows the upload.
     400 || 401 || 403 || 404 || 409 || 410 => const TicketSpent(),
+    413 => const CliFailure('it is larger than the file store takes.'),
     _ => CliFailure('the file store refused its upload ($status).'),
   };
 

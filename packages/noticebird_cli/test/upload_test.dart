@@ -140,6 +140,16 @@ void main() {
       expect(run.err, contains('Its upload kept breaking off.'));
     });
 
+    test('that is larger than the store takes says so, once, and the others '
+        'go up', () async {
+      server.tooLarge.add(pluginId);
+      final run = await upload();
+      expect(run.exitCode, 1);
+      expect(run.err, contains('t is larger than the file store takes.'));
+      expect(server.chunkOffsets.keys, isNot(contains(pluginId)));
+      expect(server.fileOf(elfArm64Id).status, 'ready');
+    });
+
     test('is not sent to another server than the API named', () async {
       server.uploadLocation = Uri.parse('http://127.0.0.1:1/store/sign/0');
       final run = await upload();

@@ -60,6 +60,9 @@ final class FakeNoticebird {
 
   int chunkBytes = 512;
 
+  /// The debug ids of the files the store finds too large.
+  final Set<String> tooLarge = {};
+
   /// Answers given instead of the next ones on the API's routes.
   final List<({int status, Map<String, String> headers, String error})>
   answers = [];
@@ -259,6 +262,7 @@ final class FakeNoticebird {
       final file = files.singleWhere(
         (file) => file.id == metadata['objectName'],
       );
+      if (tooLarge.contains(file.declaration['debugId'])) return end(413);
       final id = '${_uploads.length}';
       _uploads[id] = (
         file: file,
