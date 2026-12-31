@@ -103,6 +103,31 @@ void main() {
     expect(collector.cancelled, isTrue);
   });
 
+  test('close stops the native capture, once', () async {
+    final collector = _Collector();
+    final reporter = NoticebirdClient(
+      config: NoticebirdConfig(
+        privacyProfile: CrashPrivacyProfile.privacyDefault,
+        app: _app,
+        platform: _platform,
+        nativeCrashes: collector,
+      ),
+      transport: _Transport(),
+    );
+    await pumpEventQueue();
+    expect(collector.stops, 0);
+
+    reporter
+      ..close()
+      ..close();
+    expect(collector.stops, 1, reason: 'a next client may have it by then');
+
+    final updates = collector.updates;
+    reporter.addBreadcrumb('After close');
+    await reporter.captureException(StateError('after'), StackTrace.current);
+    expect(collector.updates, updates, reason: 'the run is the next one\'s');
+  });
+
   group('eventIdOf', () {
     test('answers the id of a capture nobody awaited, once it '
         'settles', () async {
@@ -406,12 +431,14 @@ final class _Collector implements NativeCrashCollector {
   int claims = 0;
   bool listened = false;
   bool cancelled = false;
+  int stops = 0;
+  int updates = 0;
 
   @override
   Future<void> start(NativeRunInfo run) async => started = true;
 
   @override
-  void update(NativeRunState Function() state) {}
+  void update(NativeRunState Function() state) => updates++;
 
   @override
   Stream<NativeCrashBatch> claimed({int max = 10}) {
@@ -426,4 +453,7 @@ final class _Collector implements NativeCrashCollector {
 
   @override
   Future<void> settle(String recordId, {required bool delivered}) async {}
+
+  @override
+  Future<void> stop() async => stops++;
 }

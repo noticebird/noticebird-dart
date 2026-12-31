@@ -1,6 +1,9 @@
-/// Whether the main thread answers (the native contract, "The hang watch"):
-/// every decision of the watch, and nothing else. It keeps no clock, thread
-/// or file; the collector calls it on its own queue and does what it says.
+/// Whether the main thread answers: every decision of the watch, and nothing
+/// else. A ping it leaves unanswered for `thresholdMs` is a hang, which began
+/// when the ping was sent; a tick more than `lateTickMs` after the one before
+/// means that the whole process stood still, so that time counts for nothing.
+/// It keeps no clock, thread or file; the collector calls it on its own queue
+/// and does what it says.
 ///
 /// Every `nowMs` is of one monotonic clock; only a hang's `startedAtMs` is of
 /// the wall clock.

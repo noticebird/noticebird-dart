@@ -250,8 +250,9 @@ for (final failure in noticebird.platformReadFailures) {
 `start` answers a `NoticebirdFlutter`: its `client`, its
 `platformReadFailures`, and `close()`, which puts back the handlers it
 installed (each only while it is still the start's), stops
-its triggers and detaches the client. The HTTP client of `httpClient` stays
-the host's. A later `start` starts anew, with a client of its own on the same
+its triggers and the watch for hangs, and detaches the client. A native crash
+after it is still reported by a later start, with the route and trail as they
+were at `close()`. The HTTP client of `httpClient` stays the host's. A later `start` starts anew, with a client of its own on the same
 stores: do not use the old `client` after `close()`.
 
 ### A background engine
@@ -1150,7 +1151,7 @@ Noticebird.attach(client);
 Such a host installs its own error handlers, calls `flush()` when it wants
 what waits sent (a kept feedback report is still drained when it is due),
 calls `reportNativeCrashes()` from the engine that shows the UI, and
-`close()` when it is done. A client without a `transport` uploads no crash
+`close()` when it is done, which also stops the watch for hangs. A client without a `transport` uploads no crash
 events: a capture is `discarded`, the stored queue is kept and native reports
 stay unclaimed, while the trail, the user and the route are still kept for
 feedback. A `FeedbackConfig` without a `transport` sends no feedback

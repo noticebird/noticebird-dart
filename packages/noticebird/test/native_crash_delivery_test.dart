@@ -226,6 +226,7 @@ final class _FakeCollector implements NativeCrashCollector {
   Object? throwOnClaim;
   Object? throwOnSettle;
   Object? throwOnUpdate;
+  Object? throwOnStop;
 
   @override
   Future<void> start(NativeRunInfo run) async {
@@ -256,6 +257,11 @@ final class _FakeCollector implements NativeCrashCollector {
   Future<void> settle(String recordId, {required bool delivered}) async {
     settled.add((recordId, delivered));
     if (throwOnSettle != null) throw throwOnSettle!;
+  }
+
+  @override
+  Future<void> stop() async {
+    if (throwOnStop != null) throw throwOnStop!;
   }
 }
 
@@ -899,6 +905,75 @@ void main() {
       expect(event.tags, {AllowedTag.foreground: true});
     });
 
+    test('of several delivering engines the one that wrote last speaks for '
+        'the run', () {
+      NativeEngineRecord engine(
+        String name, {
+        DateTime? updatedAt,
+        bool delivers = true,
+      }) => NativeEngineRecord(
+        sessionId: 'session_of_engine_$name',
+        app: _crashedApp,
+        platform: _crashedPlatform,
+        delivers: delivers,
+        updatedAt: updatedAt,
+      );
+      final engines = [
+        engine('without_time'),
+        engine('closed', updatedAt: _t0.add(const Duration(minutes: 5))),
+        engine('started_after', updatedAt: _t0.add(const Duration(minutes: 9))),
+        engine(
+          'headless',
+          updatedAt: _t0.add(const Duration(minutes: 20)),
+          delivers: false,
+        ),
+      ];
+      for (final order in [engines, engines.reversed.toList()]) {
+        final event = _build(_record(), [
+          NativeRecordedRun(
+            runId: 'run-crashed',
+            startedAt: _t0,
+            appVersion: '1.3.0',
+            appBuild: '130',
+            engines: order,
+          ),
+        ], privacyProfile: CrashPrivacyProfile.privacyDefault)!;
+        expect(event.sessionId, 'session_of_engine_started_after');
+      }
+    });
+
+    test('a record whose run the ledger no longer holds is not guessed onto '
+        'another run', () {
+      final event = _build(
+        _record(runId: 'run-pruned', pid: 411),
+        _ledger(uiUpdatedAt: _t0.add(const Duration(minutes: 40))),
+        privacyProfile: CrashPrivacyProfile.privacyDefault,
+      )!;
+      expect(event.sessionId, startsWith('native_'));
+      expect(event.app, same(_crashedApp), reason: 'lent by the same build');
+      expect(event.routeTemplate, isNull);
+      expect(event.breadcrumbs, isEmpty);
+      expect(event.tags, isEmpty);
+      expect(event.nativeCrash!.lastAliveAt, isNull);
+      expect(event.occurredAt, _t0.add(const Duration(minutes: 30)));
+
+      expect(
+        _build(
+          _record(
+            source: NativeReportSource.exitInfo,
+            runId: 'run-pruned',
+            pid: 411,
+            appVersion: null,
+            appBuild: null,
+          ),
+          _ledger(),
+          privacyProfile: CrashPrivacyProfile.privacyDefault,
+        ),
+        isNull,
+        reason: 'and without a version its build is not known either',
+      );
+    });
+
     test('a headless-only run is attributed to its headless session', () {
       final ledger = _ledger();
       final crashed = ledger.first;
@@ -1055,6 +1130,7 @@ void main() {
               platform: _crashedPlatform,
               delivers: true,
               routeTemplate: '/older',
+              foreground: true,
               breadcrumbs: [_crumb('older.trail')],
             ),
           ],
@@ -1070,6 +1146,7 @@ void main() {
       expect(event.sessionId, isNot('older_session_0000001'));
       expect(event.routeTemplate, isNull);
       expect(event.breadcrumbs, isEmpty);
+      expect(event.tags, isEmpty, reason: 'the foreground was another run\'s');
     });
 
     test('a report that matches no known build is dropped', () {
@@ -1886,11 +1963,15 @@ void main() {
       final collector = _FakeCollector()
         ..onStart = (() async => throw StateError('start'))
         ..throwOnClaim = StateError('claim')
-        ..throwOnUpdate = StateError('update');
+        ..throwOnUpdate = StateError('update')
+        ..throwOnStop = StateError('stop');
       final reporter = client(collector)
         ..addBreadcrumb('Opened page', action: 'home.open');
       expect(await reporter.reportNativeCrashes(), isEmpty);
-      reporter.setRouteTemplate('/home');
+      reporter
+        ..setRouteTemplate('/home')
+        ..close();
+      await _drain();
       expect(reporter.recentBreadcrumbs, hasLength(1));
     });
 
@@ -1956,4 +2037,7 @@ final class _NeverClaims implements NativeCrashCollector {
 
   @override
   Future<void> settle(String recordId, {required bool delivered}) async {}
+
+  @override
+  Future<void> stop() async {}
 }

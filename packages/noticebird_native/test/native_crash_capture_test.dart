@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -12,6 +13,7 @@ import 'package:noticebird_native/src/native_crash_capture.dart'
 import 'package:fake_async/fake_async.dart';
 import 'package:flutter/foundation.dart';
 import 'package:flutter/services.dart';
+import 'package:flutter/widgets.dart' show AppLifecycleState;
 import 'package:flutter_test/flutter_test.dart';
 
 import 'support/fake_native.dart';
@@ -132,6 +134,7 @@ void main() {
     expect(calls.map((call) => call.method), ['start']);
     // What an app gets that names no option.
     expect(calls.single.arguments, {
+      'engineId': matches(RegExp(r'^[0-9a-f]{16}$')),
       'strict': false,
       'hangs': true,
       'diskWrites': false,
@@ -147,6 +150,7 @@ void main() {
       final start = native.calls.single;
       expect(start.method, 'start');
       expect(start.arguments, {
+        'engineId': isA<String>(),
         'strict': true,
         'hangs': false,
         'diskWrites': true,
@@ -156,6 +160,10 @@ void main() {
           .whereType<File>()
           .where((file) => file.path.contains('engine-'));
       expect(engines, hasLength(1));
+      expect(
+        engines.single.uri.pathSegments.last,
+        'engine-${(start.arguments as Map)['engineId']}.json',
+      );
       final json = jsonDecode(engines.single.readAsStringSync()) as Map;
       expect(json['sessionId'], 'run_0000000000000001');
     },
@@ -196,11 +204,88 @@ void main() {
     expect(native.calls.where((call) => call.method == 'start'), hasLength(1));
   });
 
+  /// The engine files of the current run, as they are now.
+  List<Map<String, dynamic>> engineFiles() => [
+    for (final file in Directory(
+      '${root.path}/runs/${FakeNative.currentRunId}',
+    ).listSync().whereType<File>())
+      if (file.uri.pathSegments.last.startsWith('engine-'))
+        jsonDecode(file.readAsStringSync()) as Map<String, dynamic>,
+  ];
+
+  test('stop writes what was pending, then no more, and ends the watch for '
+      'this engine alone', () async {
+    final other = capture();
+    final collector = capture();
+    await other.start(run());
+    await collector.start(run());
+    await collector.claimed().first;
+    collector
+      ..update(() => const NativeRunState(routeTemplate: '/last'))
+      ..update(() => const NativeRunState(routeTemplate: '/pending'));
+    expect(native.watchedFor, hasLength(2));
+
+    await collector.stop();
+
+    expect(native.watchedFor, hasLength(1));
+    Map<String, dynamic> stopped() =>
+        engineFiles().singleWhere((engine) => engine['delivers'] == true);
+    final atStop = stopped();
+    expect(atStop['routeTemplate'], '/pending');
+    collector.update(() => const NativeRunState(routeTemplate: '/after'));
+    TestWidgetsFlutterBinding.instance
+      ..handleAppLifecycleStateChanged(AppLifecycleState.inactive)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.hidden)
+      ..handleAppLifecycleStateChanged(AppLifecycleState.paused);
+    addTearDown(TestWidgetsFlutterBinding.instance.resetInternalState);
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+    expect(stopped(), atStop);
+
+    await other.stop();
+    expect(native.watchedFor, isEmpty);
+    expect(native.calls.map((call) => call.method), isNot(contains('disable')));
+  });
+
+  test('a stop while the start is still under way holds', () async {
+    var ready = false;
+    final waiting = capture(bindingReady: () => ready);
+    final started = waiting.start(run());
+    await waiting.stop();
+    ready = true;
+    await started;
+    expect(native.calls.map((call) => call.method), isNot(contains('start')));
+
+    final asking = capture();
+    native.startAnswers = Completer<void>();
+    final asked = asking.start(run());
+    await pumpEventQueue();
+    expect(native.watchedFor, hasLength(1));
+    await asking.stop();
+    native.startAnswers!.complete();
+    await asked;
+    expect(native.watchedFor, isEmpty);
+    expect(engineFiles(), isEmpty);
+  });
+
+  test('a start after a stop captures again', () async {
+    final collector = capture();
+    await collector.start(run());
+    final stopping = collector.stop();
+    await collector.start(run());
+    await stopping;
+    collector.update(() => const NativeRunState(routeTemplate: '/again'));
+    await Future<void>.delayed(const Duration(milliseconds: 600));
+
+    expect(native.watchedFor, hasLength(1));
+    expect(engineFiles().single['routeTemplate'], '/again');
+  });
+
   test('on the web and desktop nothing crosses the channel', () async {
     final collector = capture(supported: false);
     await collector.start(run());
     collector.update(() => const NativeRunState(routeTemplate: '/x'));
     final batches = await collector.claimed().toList();
+    await collector.stop();
 
     expect(native.calls, isEmpty);
     expect(batches.single.records, isEmpty);

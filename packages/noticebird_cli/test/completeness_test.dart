@@ -1,5 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:test/test.dart';
 
@@ -156,6 +157,95 @@ void main() {
       expect(run.err, contains('--build-id=sha1'));
     });
 
+    group('that ships a library nothing can read', () {
+      /// An APK beside the bundle, with [plugin] as one of its libraries.
+      void ship(List<int> plugin, {bool stored = false}) => app.write(
+        apkPath,
+        zipOf({
+          'AndroidManifest.xml': apkManifest(
+            versionName: '1.4.0',
+            versionCode: 57,
+          ),
+          'lib/arm64-v8a/libapp.so': AppFolder.library(elfArm64Id),
+          'lib/arm64-v8a/libdamaged.so': plugin,
+        }, stored: stored),
+      );
+
+      test('fails and names it, and accepts it by its name only', () async {
+        ship(AppFolder.library('ab' * 20).sublist(0, 64));
+        final run = await dryRun();
+        expect(run.exitCode, 1);
+        expect(
+          run.err,
+          contains('Missing: libdamaged.so, which cannot be read.'),
+        );
+        expect(run.err, contains('--accept-missing libdamaged.so'));
+        expect(run.out, contains('Would upload: libapp.so'));
+
+        expect((await dryRun(['--accept-missing', 'libother.so'])).exitCode, 1);
+        final accepted = await dryRun(['--accept-missing', 'libdamaged.so']);
+        expect(accepted.exitCode, 0);
+        expect(
+          accepted.out,
+          contains('Accepted without symbols: libdamaged.so'),
+        );
+      });
+
+      test('also when the archive has lost it', () async {
+        ship(AppFolder.library('ab' * 20), stored: true);
+        app.write(
+          apkPath,
+          withDebugId(
+            app.file(apkPath).readAsBytesSync(),
+            'ab' * 20,
+            'ac' * 20,
+          ),
+        );
+        final run = await dryRun();
+        expect(run.exitCode, 1);
+        expect(run.err, contains('Missing: libdamaged.so'));
+        expect(
+          (await dryRun(['--accept-missing', 'libdamaged.so'])).exitCode,
+          0,
+        );
+      });
+
+      test('but asks nothing of a file that is no binary', () async {
+        ship(utf8.encode('#!/system/bin/sh\n'));
+        expect((await dryRun()).exitCode, 0);
+      });
+    });
+
+    test('takes no damaged file for the symbols, wherever it lies', () async {
+      final symbols = app.file('$nativeLibs/libplugin.so').readAsBytesSync();
+      app
+        ..write(
+          '$nativeLibs/libplugin.so',
+          symbols.sublist(0, symbols.length - 1),
+        )
+        ..write('elsewhere/cut.so', symbols.sublist(0, 64));
+      final run = await dryRun(['--symbols', 'elsewhere/cut.so']);
+      expect(run.exitCode, 1);
+      expect(run.err, contains('Missing: libplugin.so arm64 $pluginId.'));
+      app.write('elsewhere/whole.so', symbols);
+      expect((await dryRun(['--symbols', 'elsewhere'])).exitCode, 0);
+    });
+
+    test('says which archive of symbols is damaged, and goes on with the '
+        'rest', () async {
+      app.delete('$nativeLibs/libplugin.so');
+      const packed = 'build/native-debug-symbols.zip';
+      final archive = zipOf({
+        'arm64-v8a/libplugin.so.sym': AppFolder.library(pluginId),
+      }, stored: true);
+      app.write(packed, archive..[archive.length ~/ 2] ^= 0xff);
+      final run = await dryRun();
+      expect(run.exitCode, 1);
+      expect(run.err, contains('Missing: libplugin.so arm64 $pluginId.'));
+      expect(run.err, contains('cannot be taken out of $packed'));
+      expect(run.out, contains('Would upload: libapp.so'));
+    });
+
     test('is not fooled by a link to a file outside the build', () async {
       app.write('private/libplugin.so', AppFolder.library(pluginId));
       app.delete('$nativeLibs/libplugin.so');
@@ -252,6 +342,32 @@ void main() {
         expect((await dryRun(['--accept-missing', 'Closed'])).exitCode, 0);
       },
     );
+
+    test('misses the damaged half of a framework, and only that one', () async {
+      const closed = 'Frameworks/Closed.framework/Closed';
+      final universal = withDebugId(
+        withDebugId(fixture('Add'), machOArm64Id, 'a1' * 16),
+        machOX64Id,
+        'a2' * 16,
+      );
+      final x64 = ByteData.sublistView(universal);
+      final slice = x64.getUint32(8) == 0x01000007 ? 8 : 28;
+      universal[x64.getUint32(slice + 8)] = 0;
+      app
+        ..write(
+          '$archivePath/Products/Applications/Runner.app/$closed',
+          universal,
+        )
+        ..write(
+          '$archivePath/dSYMs/Closed.dSYM/Contents/Resources/DWARF/Closed',
+          AppFolder.machO('a1' * 16, 'Add.dwarf'),
+        );
+      final run = await dryRun();
+      expect(run.exitCode, 1);
+      expect(run.out, contains('Would upload: Closed arm64 ${'a1' * 16}'));
+      expect(run.err, contains('Missing: Closed, which cannot be read.'));
+      expect((await dryRun(['--accept-missing', 'Closed'])).exitCode, 0);
+    });
 
     test('does not ask for a watch app, which sends no reports', () async {
       app.write(

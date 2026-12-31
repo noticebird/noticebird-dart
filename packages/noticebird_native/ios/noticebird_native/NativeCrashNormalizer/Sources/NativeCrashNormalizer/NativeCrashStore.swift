@@ -270,6 +270,10 @@ final class NativeCrashStore {
         return settled
     }
 
+    /// No engine wants the hang watch any more; the options stay as they are,
+    /// and the next `start` watches again.
+    func stopWatching() { watchesHangs = false }
+
     /// `disable`: delete everything and stay disabled.
     func disable() throws {
         watchesHangs = false
@@ -372,6 +376,10 @@ final class NativeCrashStore {
         /// A watched hang that waits for MetricKit's report of it, and is not
         /// claimable until then.
         var awaitsSystemReport = false
+        /// The id of the watched hang this is MetricKit's report of: writing
+        /// this record is what takes that one's place, so an app killed right
+        /// after it, or an inbox that cannot take it, tells the hang once.
+        var replaces: String?
     }
 
     /// Normalizes and records what a delivery holds, under the current
@@ -408,46 +416,44 @@ final class NativeCrashStore {
                 && (record.kind != .hang || (record.fields.durationMs ?? HangWatch.thresholdMs) >= HangWatch.thresholdMs)
         }
         let added = add(matchWatchedHangs(records, current: runId), state: state, nowMs: nowMs)
-        return added + settleHangs(state, current: runId, nowMs: nowMs)
+        return added.claimable + settleHangs(state, current: runId, nowMs: nowMs)
     }
 
     /// Adds the hang the app of this run lived through, which waits for
-    /// MetricKit's report of it.
-    func addWatchedHang(_ record: NativeCrashRecord, nowMs: Int64) {
-        _ = add([record], awaitsSystemReport: true, state: loadState(), nowMs: nowMs)
+    /// MetricKit's report of it. False when it could not be written.
+    func addWatchedHang(_ record: NativeCrashRecord, nowMs: Int64) -> Bool {
+        add([InboxEntry(record: record, awaitsSystemReport: true)], state: loadState(), nowMs: nowMs).unwritten == 0
     }
 
-    private func add(
-        _ records: [NativeCrashRecord],
-        awaitsSystemReport: Bool = false,
-        state: StoreState,
-        nowMs: Int64
-    ) -> Int {
-        var entries = expire(loadInbox(), nowMs: nowMs)
-        var known = Set(entries.map(\.record.recordId)).union(loadSeen().ids)
+    /// Adds what the inbox does not hold, was not settled and is to be
+    /// recorded; answers how many of them are in it, and how many could not be
+    /// written.
+    private func add(_ entries: [InboxEntry], state: StoreState, nowMs: Int64) -> (claimable: Int, unwritten: Int) {
+        var known = Set(expire(loadInbox(), nowMs: nowMs).map(\.record.recordId)).union(loadSeen().ids)
         var added = Set<String>()
-        for record in records {
-            guard !known.contains(record.recordId), isRecorded(record, state: state, nowMs: nowMs) else { continue }
-            let entry = InboxEntry(record: record, awaitsSystemReport: awaitsSystemReport)
+        var unwritten = 0
+        for entry in entries {
+            let recordId = entry.record.recordId
+            guard !known.contains(recordId), isRecorded(entry.record, state: state, nowMs: nowMs) else { continue }
             do {
                 try writeEntry(entry)
             } catch {
+                unwritten += 1
                 continue
             }
-            entries.append(entry)
-            known.insert(record.recordId)
-            added.insert(record.recordId)
+            known.insert(recordId)
+            added.insert(recordId)
         }
         // Over the cap, the hangs and disk writes go first, then the crashes,
         // each the oldest first — new ones included.
-        let ordered = entries.sorted { a, b in
+        let ordered = loadInbox().sorted { a, b in
             a.record.kind.isFatal == b.record.kind.isFatal ? Self.oldestFirst(a, b) : !a.record.kind.isFatal
         }
         for entry in ordered.prefix(max(0, ordered.count - Self.maxInboxRecords)) {
             removeItem(inboxURL(entry.record.recordId))
             added.remove(entry.record.recordId)
         }
-        return added.count
+        return (added.count, unwritten)
     }
 
     /// Whether [record] is recent enough, not from before the opt-in, and holds
@@ -483,7 +489,7 @@ final class NativeCrashStore {
     /// `settle`: a delivered record is deleted and remembered as seen; an
     /// undelivered one is leased for 24 hours. An unknown id does nothing.
     func settle(recordId: String, delivered: Bool, nowMs: Int64) throws {
-        guard NativeCrashRecord.isRecordId(recordId), let entry = loadEntry(inboxURL(recordId)),
+        guard NativeCrashRecord.isRecordId(recordId), var entry = loadEntry(inboxURL(recordId)),
               entry.record.recordId == recordId
         else { return }
         if delivered {
@@ -493,10 +499,13 @@ final class NativeCrashStore {
             if let hang = WatchedHang(entry.record) { seen.watchedHangs.append(hang) }
             try save(seen)
         } else {
-            try writeEntry(InboxEntry(record: entry.record, claimedUntilMs: Self.add(nowMs, Self.retryLeaseMs)))
+            entry.claimedUntilMs = Self.add(nowMs, Self.retryLeaseMs)
+            try writeEntry(entry)
         }
     }
 
+    /// Every readable entry; what does not read, and a watched hang another
+    /// entry took the place of, is deleted.
     private func loadInbox() -> [InboxEntry] {
         guard let names = try? fileManager.contentsOfDirectory(atPath: inboxDirectory.path) else { return [] }
         var entries: [InboxEntry] = []
@@ -515,7 +524,12 @@ final class NativeCrashStore {
             }
             entries.append(entry)
         }
-        return entries
+        let replaced = Set(entries.compactMap(\.replaces))
+        return entries.filter { entry in
+            guard replaced.contains(entry.record.recordId) else { return true }
+            removeItem(inboxURL(entry.record.recordId))
+            return false
+        }
     }
 
     private func loadEntry(_ url: URL) -> InboxEntry? {
@@ -530,14 +544,25 @@ final class NativeCrashStore {
             guard let value = awaits.boolValue else { return nil }
             awaitsSystemReport = value
         }
+        var replaces: String?
+        if let replaced = object.removeValue(forKey: "replaces") {
+            guard let value = replaced.stringValue, NativeCrashRecord.isRecordId(value) else { return nil }
+            replaces = value
+        }
         guard let record = NativeCrashRecord(json: .object(object)) else { return nil }
-        return InboxEntry(record: record, claimedUntilMs: claimedUntilMs, awaitsSystemReport: awaitsSystemReport)
+        return InboxEntry(
+            record: record,
+            claimedUntilMs: claimedUntilMs,
+            awaitsSystemReport: awaitsSystemReport,
+            replaces: replaces
+        )
     }
 
     private func writeEntry(_ entry: InboxEntry) throws {
         guard var object = entry.record.json.objectValue else { return }
         object["claimedUntilMs"] = entry.claimedUntilMs.map(JSONValue.integer)
         if entry.awaitsSystemReport { object["awaitsSystemReport"] = .bool(true) }
+        object["replaces"] = entry.replaces.map(JSONValue.string)
         try ensureDirectories()
         try write(.object(object), to: inboxURL(entry.record.recordId))
     }
@@ -584,8 +609,14 @@ final class NativeCrashStore {
         let runs = loadRuns()
         let hung = runs.filter { $0.runId != currentRunId }.compactMap { run in loadHang(run.runId).map { (run, $0) } }
         var claimable = 0
-        for (run, hang) in hung {
+        for (run, open) in hung {
             let entries = loadInbox()
+            var hang = open
+            if hang.reportable, entries.contains(where: { $0.replaces == hang.record.recordId }) {
+                // MetricKit told it; it may still be a crash's.
+                hang = OpenHangFile(record: hang.record, reportable: false)
+                try? writeHang(run.runId, hang)
+            }
             // Recorded, or given to its crash, before the app was killed with
             // the file still there.
             let settled = loadSeen().ids.contains(hang.record.recordId) || entries.contains { entry in
@@ -609,7 +640,11 @@ final class NativeCrashStore {
                     guard (try? writeEntry(crash)) != nil else { continue }
                 } else {
                     guard isGraceOver(run.runId, runs: runs, nowMs: nowMs) else { continue }
-                    if hang.reportable, state.hangs { claimable += add([hang.record], state: state, nowMs: nowMs) }
+                    if hang.reportable, state.hangs {
+                        let added = add([InboxEntry(record: hang.record)], state: state, nowMs: nowMs)
+                        guard added.unwritten == 0 else { continue }
+                        claimable += added.claimable
+                    }
                 }
             }
             deleteHang(run.runId)
@@ -657,31 +692,32 @@ final class NativeCrashStore {
         return Self.subtract(nowMs, runs[index + 1].startedAtMs) >= Self.systemReportGraceMs
     }
 
-    /// [records] with each MetricKit hang matched to the watched hang it is
-    /// the report of. It takes the place of one nobody claimed yet; the hang a
-    /// run ended in is no report of its own any more; and of one already
-    /// handed out it is the late report, which is left out.
-    private func matchWatchedHangs(_ records: [NativeCrashRecord], current currentRunId: String) -> [NativeCrashRecord] {
+    /// [records] as entries, each MetricKit hang matched to the watched hang it
+    /// is the report of. It takes the place of one nobody claimed yet, and of
+    /// the report the hang a run ended in would become; of one already handed
+    /// out it is the late report, which is left out.
+    private func matchWatchedHangs(_ records: [NativeCrashRecord], current currentRunId: String) -> [InboxEntry] {
         var known = Set(loadInbox().map(\.record.recordId)).union(loadSeen().ids)
+        var replaced = Set<String>()
         return records.compactMap { record in
-            guard record.kind == .hang, known.insert(record.recordId).inserted else { return record }
+            guard record.kind == .hang, known.insert(record.recordId).inserted else { return InboxEntry(record: record) }
             var seen = loadSeen()
-            let recorded = loadInbox().filter { WatchedHang($0.record) != nil }
+            let recorded = loadInbox().filter { WatchedHang($0.record) != nil && !replaced.contains($0.record.recordId) }
             let open = loadRuns().filter { $0.runId != currentRunId }.compactMap { loadHang($0.runId) }
             let hangs = recorded.map { WatchedHang($0.record) } + open.map { WatchedHang($0.record) }
                 + seen.watchedHangs.map(Optional.some)
-            guard let match = Self.nearest(to: record, among: hangs) else { return record }
+            guard let match = Self.nearest(to: record, among: hangs) else { return InboxEntry(record: record) }
 
-            if match < recorded.count, recorded[match].claimedUntilMs == nil {
-                let watched = recorded[match].record
-                removeItem(inboxURL(watched.recordId))
-                return watched.fields.runId.map { record.matched(toRun: $0) } ?? record
+            let untold: NativeCrashRecord?
+            if match < recorded.count {
+                untold = recorded[match].claimedUntilMs == nil ? recorded[match].record : nil
+            } else {
+                untold = match < recorded.count + open.count ? open[match - recorded.count].record : nil
             }
-            if match >= recorded.count, match < recorded.count + open.count {
-                let watched = open[match - recorded.count].record
-                guard let runId = watched.fields.runId else { return record }
-                try? writeHang(runId, OpenHangFile(record: watched, reportable: false))
-                return record.matched(toRun: runId)
+            if let watched = untold {
+                replaced.insert(watched.recordId)
+                let matched = watched.fields.runId.map { record.matched(toRun: $0) } ?? record
+                return InboxEntry(record: matched, replaces: watched.recordId)
             }
             if match >= recorded.count + open.count {
                 seen.watchedHangs.remove(at: match - recorded.count - open.count)

@@ -64,12 +64,13 @@ app by their own bytes, each packed on its own.
 | `--artifact` | The app to judge, when it is not where Flutter puts it, or an older one lies beside it. May be repeated. |
 | `--symbols` | A folder or archive to look in besides `build`, such as the one given to `--split-debug-info`. May be repeated. |
 | `--accept-missing` | A binary that may go without symbols, by its file name. May be repeated. |
-| `--api-url` | Another Noticebird API than the hosted one; https only. |
+| `--api-url` | Another Noticebird API than the hosted one, over https; http only on this machine (`localhost`). |
 | `--timeout` | How many minutes the command may take, 30 by default. |
 | `--dry-run` | Says what would be uploaded and what is missing. It needs no key and sends nothing; the engine's symbols are still downloaded when the build lacks them. |
 
 The exit code is 0 when every file is on the server and checked, 1 when one is
-missing or was not uploaded, and 64 for a wrong option or key.
+missing or was not uploaded, a key the server refuses included, and 64 for a
+wrong option or a missing or malformed key.
 
 ## When a file is missing
 
@@ -85,6 +86,9 @@ The command names the binary, its architecture and debug id, and what to do:
   them and pass them with `--symbols`. If there are none, name it:
   `--accept-missing libexample.so`. Its frames stay without names, and every
   run says so. There is no option that accepts everything.
+- **A binary that cannot be read**: it is damaged, or of a kind the command
+  does not know, so its debug id is unknown. Build the app again; one its maker
+  ships so is accepted by its name, like the one above.
 
 `names without lines` after a file means its symbols name the functions and
 not the lines, as Gradle's `.sym` files do.

@@ -24,6 +24,17 @@ before 0.11.0 is meant for release use.
   that run's route and trail. A run with another process id is no longer taken
   for the crashed one: without a match the report goes without a route and a
   trail.
+- A native report that names a run no longer kept is not taken for another
+  run's: it goes with the app and platform of its build alone, or not at all
+  when that build is not known.
+- A report that borrows its app and platform from another run of the same build
+  no longer carries that run's foreground state.
+- Of several engines that delivered in one run, the one that wrote last speaks
+  for it: after a `close()` and a new start in one process, a crash goes to the
+  new start's session, route and trail.
+- `NoticebirdClient.close()` stops the native capture for this client: no hang
+  is watched for after it. A crash after it is still reported by a later start,
+  with the route and trail as they were at the close.
 - A native crash says that its run ended in a hang, when that began and how
   long it had lasted (`mainThreadHang`).
 - A hang or a disk write delivered during the run it happened in goes to that
@@ -43,6 +54,9 @@ before 0.11.0 is meant for release use.
 - Breaking for an own `NativeCrashCollector`: `update` takes a function that
   answers the `NativeRunState`, which the collector calls when it writes. The
   trail is no longer made anew for every breadcrumb.
+- Breaking for an own `NativeCrashCollector`: `stop` is new and required.
+  `close()` calls it once: stop keeping the run and what the collector does by
+  itself for this engine, and delete nothing.
 - Breaking for a host that checks diagnostics itself: `FeedbackDiagnostics` is
   `DiagnosticGroups` (see `noticebird_protocol` 0.11.0).
 - Breaking for a host with a `switch` over `NativeReportSource`: it needs a case

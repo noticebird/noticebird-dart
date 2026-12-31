@@ -347,8 +347,8 @@ final class NoticebirdFlutter {
 
   /// Stops what [start] set up: the handlers it installed go back to the
   /// ones it found, the foreground and connection
-  /// triggers, the memory-pressure breadcrumbs and the client's own
-  /// schedule stop, and the client is
+  /// triggers, the memory-pressure breadcrumbs, the client's own schedule
+  /// and the native capture's watch for hangs stop, and the client is
   /// detached from the facade. A later [start] starts anew, with a client
   /// of its own on the same stores: do not use this [client] after it.
   /// Idempotent; a handler the host set since [start] stays.

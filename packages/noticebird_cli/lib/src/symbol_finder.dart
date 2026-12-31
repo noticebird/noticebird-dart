@@ -10,7 +10,7 @@ import 'stored_file.dart';
 import 'zip_archive.dart';
 
 /// A file with the symbols of one shipped image.
-typedef SymbolFile = ({File file, SymbolDetail detail, String shown});
+typedef SymbolFile = ({File file, SymbolDetail detail});
 
 /// Finds, in the folders of a build, the file that belongs to an image or a
 /// mapping id. Where a build puts such files changes with every Gradle and
@@ -54,32 +54,28 @@ final class SymbolFinder {
       // Not readable for whoever runs the command: it cannot be sent either.
       return;
     }
-    final shown = shownPath(stored.file.path, _directory);
     if (BinaryImage.startsBinary(head)) {
-      for (final image in BinaryImage.read(stored.file)) {
-        final key = image.key;
-        if (key != null && image.symbols != SymbolDetail.none) {
-          _keep(key, (file: stored.file, detail: image.symbols, shown: shown));
-        }
+      for (final (key, found) in _symbolsInFile(stored.file)) {
+        _keep(key, found);
       }
     } else if (_isMapping(head)) {
-      await _keepMapping(stored, shown);
+      await _keepMapping(stored);
     } else if (_archive.hasMatch(stored.name) && _isZip(head)) {
-      final ZipArchive archive;
       try {
-        archive = await ZipArchive.open(stored.file, shown: shown);
-      } on CliFailure {
-        // Some other tool's archive; symbols it would have held are missed
-        // by the image they belong to.
-        return;
-      }
-      _archives.add(archive);
-      for (final entry in archive.files) {
-        if (_archivedMapping.hasMatch(entry.path)) {
-          if (_isMapping(await entry.head(_headBytes))) {
-            await _keepMapping(entry, '$shown (${entry.name})');
+        final archive = await ZipArchive.open(
+          stored.file,
+          shown: shownPath(stored.file.path, _directory),
+        );
+        _archives.add(archive);
+        for (final entry in archive.files) {
+          if (_archivedMapping.hasMatch(entry.path) &&
+              _isMapping(await entry.head(_headBytes))) {
+            await _keepMapping(entry);
           }
         }
+      } on CliFailure {
+        // Some other tool's archive, or a damaged one: what it would have held
+        // is missed by the build it belongs to.
       }
     }
   }
@@ -108,14 +104,13 @@ final class SymbolFinder {
   static final _mappingId = RegExp(r'^# pg_map_id: (\S+)$', multiLine: true);
   static const _mappingHeadBytes = 4096;
 
-  Future<void> _keepMapping(StoredFile mapping, String shown) async {
+  Future<void> _keepMapping(StoredFile mapping) async {
     final head = latin1.decode(await mapping.head(_mappingHeadBytes));
     final id = _mappingId.firstMatch(head)?[1];
     if (id == null || _mappings.containsKey(id)) return;
     _mappings[id] = (
       file: await mapping.onDisk(_scratch),
       detail: SymbolDetail.names,
-      shown: shown,
     );
   }
 
@@ -124,9 +119,10 @@ final class SymbolFinder {
 
   /// The best symbols of [image] there are, or null: a file on its own
   /// before one in an archive, unless the archive knows the lines and the
-  /// file does not.
+  /// file does not. Throws a [CliFailure] when an archive has the file and it
+  /// is damaged there.
   Future<SymbolFile?> symbolsOf(ShippedImage image) async {
-    final key = image.binary.key;
+    final key = image.binary?.key;
     if (key == null) return null;
     for (final archive in _archives) {
       if (_symbols[key]?.detail == SymbolDetail.lines) break;
@@ -153,16 +149,15 @@ Future<List<(ImageKey, SymbolFile)>> symbolsIn(
   for (final entry in archive.files)
     if ({name, '$name.sym', '$name.dbg'}.contains(entry.name))
       if (BinaryImage.startsBinary(await entry.head(BinaryImage.headBytes)))
-        if (await entry.onDisk(scratch) case final file)
-          for (final image in BinaryImage.read(file))
-            if (image.key case final key?
-                when image.symbols != SymbolDetail.none)
-              (
-                key,
-                (
-                  file: file,
-                  detail: image.symbols,
-                  shown: '${archive.shown} (${entry.name})',
-                ),
-              ),
+        ..._symbolsInFile(await entry.onDisk(scratch)),
 ];
+
+/// The symbols [file] holds. What cannot be read in it is left out: the image
+/// it belongs to is then missed, which names it.
+Iterable<(ImageKey, SymbolFile)> _symbolsInFile(File file) sync* {
+  for (final image in BinaryImage.read(file).nonNulls) {
+    if (image.key case final key? when image.symbols != SymbolDetail.none) {
+      yield (key, (file: file, detail: image.symbols));
+    }
+  }
+}

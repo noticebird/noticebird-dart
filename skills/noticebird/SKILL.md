@@ -138,7 +138,8 @@ the first. It answers a `NoticebirdFlutter`: its `client`, its
 `platformReadFailures` (each `PlatformReadFailure` a read it went on without —
 `packageInfo` or `supportDirectory` — with its `error` and `stackTrace`, for a host that
 reports them), and `close()`, which puts back what it installed (each only while it is
-still the start's) and detaches the client; the host's `httpClient` stays open. Do not use
+still the start's), stops the watch for hangs and detaches the client (a native crash
+after it is still reported by a later start); the host's `httpClient` stays open. Do not use
 the old `client` after `close()`: a later start makes its own, on the same stores.
 
 `apiUrl` is the API's base (`CrashHttpTransport.hostedApiUrl`, or a staging,

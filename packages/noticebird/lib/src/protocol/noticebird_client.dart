@@ -953,15 +953,20 @@ final class NoticebirdClient {
   }
 
   /// Stops what the client does by itself: the timer that drains kept
-  /// feedback reports when they are due, and the delivery of native reports
-  /// that arrive later ([reportNativeCrashes]). Captures still work, and
-  /// [flush] still sends what waits. Idempotent.
+  /// feedback reports when they are due, the delivery of native reports
+  /// that arrive later ([reportNativeCrashes]), and the native capture's
+  /// watch for hangs ([NativeCrashCollector.stop]). A crash after it is still
+  /// kept by the operating system, and reported by a later start with the
+  /// route and trail as they were here. Captures still work, and [flush] still
+  /// sends what waits. Idempotent.
   void close() {
+    if (_closed) return;
     _closed = true;
     _feedbackTimer?.cancel();
     _feedbackTimer = null;
     unawaited(_nativeDelivery?.cancel());
     _nativeDelivery = null;
+    unawaited(_stopNative());
   }
 
   /// A no-op without a transport: what earlier runs kept stays, for a later
@@ -1086,9 +1091,19 @@ final class NoticebirdClient {
     }
   }
 
+  Future<void> _stopNative() async {
+    try {
+      await _config.nativeCrashes?.stop();
+    } catch (_) {
+      // Reporting must never affect the host application.
+    }
+  }
+
   /// Tells the collector that the context a native crash of this run would
-  /// carry changed; it reads that context when it writes it.
+  /// carry changed; it reads that context when it writes it. Not after
+  /// [close]: the collector may be another client's by then.
   void _updateNativeRun() {
+    if (_closed) return;
     try {
       _config.nativeCrashes?.update(_nativeRunState);
     } catch (_) {

@@ -536,4 +536,7 @@ final class _Collector implements NativeCrashCollector {
 
   @override
   Future<void> settle(String recordId, {required bool delivered}) async {}
+
+  @override
+  Future<void> stop() async {}
 }

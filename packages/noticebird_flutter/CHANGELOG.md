@@ -7,10 +7,12 @@ are of schema 8, which only a platform that reads it accepts.
   `feedbackContextDiagnostics` with a native crash too, as the crashed run last
   had them: no second callback. Off by default, never under `regulatedStrict`
   (`NoticebirdConfig.nativeCrashDiagnostics`).
+- `close()` stops the native capture's watch for hangs too. A native crash after
+  it is still reported by a later start.
 - Breaking, through what this package re-exports, and only for a host that uses
   one of them: `FeedbackDiagnostics` is `DiagnosticGroups`, a `switch` over
   `NativeReportSource` needs a case for `hangWatch`, and `update` of an own
-  `NativeCrashCollector` takes a function. The changelogs of `noticebird` and
+  `NativeCrashCollector` takes a function and it needs a `stop`. The changelogs of `noticebird` and
   `noticebird_protocol` say what to write.
 
 ## 0.10.1

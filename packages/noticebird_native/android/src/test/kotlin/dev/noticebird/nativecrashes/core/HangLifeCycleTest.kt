@@ -28,7 +28,7 @@ class HangLifeCycleTest {
         val runDirectory get() = File(directory, "runs/${core.runId}")
 
         fun started(hangs: Boolean = true, foreground: Boolean = true) = apply {
-            core.start(strict = false, hangs = hangs, diskWrites = false)
+            core.start("ui", strict = false, hangs = hangs, diskWrites = false)
             core.setForeground(foreground, platform.elapsed)
         }
 
@@ -218,6 +218,58 @@ class HangLifeCycleTest {
         assertNull(hung.hangFile())
     }
 
+    /** Two runs that ended in a hang, neither settled yet. */
+    private fun twoHung(): Pair<Process, Process> {
+        val first = Process().started().apply { hangFor(2_000) }
+        val second = Process()
+        second.platform.exitsFailure = SecurityException("not now")
+        return first to second.started().apply { hangFor(3_000) }
+    }
+
+    /** Makes every write of the record [recordId] fail, as on a full disk. */
+    private fun refuse(recordId: String) = File(directory, "inbox/$recordId.json.tmp/taken").apply {
+        parentFile!!.mkdirs()
+        writeText("")
+    }
+
+    @Test
+    fun `a hang that cannot be written costs only itself and stays for the next start`() {
+        val (first, second) = twoHung()
+        val open = first.hangFile()!!
+        val refused = refuse(open.record.recordId)
+
+        val next = Process()
+        val started = next.core.start("ui", strict = false, hangs = true, diskWrites = false)
+
+        assertEquals(next.core.runId, started.reply["runId"])
+        assertEquals(1, started.added)
+        assertEquals(listOf(second.core.runId), stored().map { it.runId })
+        assertEquals(open, first.hangFile())
+
+        refused.parentFile!!.deleteRecursively()
+        assertEquals(1, Process().core.register())
+        assertEquals(setOf(first.core.runId, second.core.runId), stored().map { it.runId }.toSet())
+        assertNull(first.hangFile())
+    }
+
+    @Test
+    fun `a crash that cannot be given its hang costs only that, and gets it at the next start`() {
+        val (first, second) = twoHung()
+        first.platform.record!!(Thread.currentThread(), IllegalStateException("during the hang"))
+        val refused = refuse(stored().single().recordId)
+
+        val next = Process()
+        val started = next.core.start("ui", strict = false, hangs = true, diskWrites = false)
+
+        assertEquals(next.core.runId, started.reply["runId"])
+        assertEquals(listOf(second.core.runId), hangsOf(stored()).map { it.runId })
+        assertNull(stored().single { it.kind.isFatal }.mainThreadHang)
+
+        refused.parentFile!!.deleteRecursively()
+        assertEquals(0, Process().core.register())
+        assertEquals(first.core.runId, stored().single { it.mainThreadHang != null }.runId)
+    }
+
     @Test
     fun `a file an interrupted write tore costs only itself`() {
         val torn = Process().started()
@@ -285,7 +337,7 @@ class HangLifeCycleTest {
     fun `turning hangs off, by any engine, drops what was measured`() {
         val process = Process().started()
         process.hangFor(2_000)
-        process.core.start(strict = false, hangs = false, diskWrites = false)
+        process.core.start("ui", strict = false, hangs = false, diskWrites = false)
         assertEquals(0, process.answer())
         process.hangFor(5_000)
         assertNull(process.hangFile())
@@ -320,11 +372,52 @@ class HangLifeCycleTest {
         process.ticks(1)
         val startedAt = now
         process.ticks(4)
-        process.core.start(strict = false, hangs = true, diskWrites = false)
+        process.core.start("ui", strict = false, hangs = true, diskWrites = false)
         process.ticks(2)
         assertEquals(startedAt, process.hangFile()!!.record.occurredAtMs)
         assertEquals(3_000L, process.hangFile()!!.record.durationMs)
         assertEquals(emptyList<NativeCrashRecord>(), stored())
+    }
+
+    @Test
+    fun `after the last engine's stop nothing is watched, and a hang then is nobody's`() {
+        val process = Process().started()
+        process.core.start("other", strict = false, hangs = true, diskWrites = false)
+        assertEquals(0, process.core.stop("ui", process.platform.elapsed))
+        assertTrue(process.core.isWatching, "the other engine still wants the watch")
+        process.ticks(1)
+        assertEquals(0, process.answer())
+
+        process.core.stop("other", process.platform.elapsed)
+        val pings = process.platform.pings.size
+        val alive = File(process.runDirectory, "alive.json").readText()
+        process.hangFor(6_000)
+        assertFalse(process.core.isWatching)
+        assertEquals(pings, process.platform.pings.size)
+        assertEquals(alive, File(process.runDirectory, "alive.json").readText())
+        assertNull(process.hangFile())
+        assertEquals(emptyList<NativeCrashRecord>(), stored())
+
+        process.started()
+        process.hangFor(2_000)
+        assertTrue(process.hangFile() != null, "a new start watches again")
+    }
+
+    @Test
+    fun `stop ends an open hang as lived through and keeps the reports, a crash after it included`() {
+        val process = Process().started()
+        process.hangFor(2_000)
+        assertEquals(1, process.core.stop("ui", process.platform.elapsed))
+        assertEquals(0, process.answer())
+        assertNull(process.hangFile())
+        process.platform.record!!(Thread.currentThread(), IllegalStateException("after close"))
+
+        Process().started()
+        assertEquals(
+            setOf(RecordSource.HANG_WATCH, RecordSource.JVM),
+            stored().map { it.source }.toSet(),
+        )
+        assertTrue(InboxStore(directory) { now }.readState().hangs)
     }
 
     @Test

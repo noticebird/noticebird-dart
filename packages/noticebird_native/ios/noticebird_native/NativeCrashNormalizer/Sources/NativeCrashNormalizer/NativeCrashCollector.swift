@@ -29,6 +29,8 @@ public final class NativeCrashCollector {
     private var cachedBinaryNames: Set<String>?
     private var hangWatch = HangWatch()
     private var foreground = false
+    /// The engines that started and did not stop since.
+    private var engines = Set<String>()
     /// Whether the hang watch's next tick is set.
     private var ticking = false
 
@@ -85,9 +87,11 @@ public final class NativeCrashCollector {
     // MARK: - Channel methods
 
     /// `start`: replies `{"runId", "directory"}`, or an empty map on failure.
-    public func start(_ options: CaptureOptions, completion: @escaping ([String: Any]) -> Void) {
+    /// Until its `stop`, the engine [engineId] is one the hang watch runs for.
+    public func start(_ options: CaptureOptions, engineId: String, completion: @escaping ([String: Any]) -> Void) {
         activate()
         queue.async { [self] in
+            engines.insert(engineId)
             guard let store = currentStore() else { return completion([:]) }
             do {
                 let settled = try store.start(options, run: run, nowMs: clock())
@@ -116,6 +120,22 @@ public final class NativeCrashCollector {
                 try currentStore()?.settle(recordId: recordId, delivered: delivered, nowMs: clock())
             } catch {
                 // An unsettled claim expires with its lease.
+            }
+            completion()
+        }
+    }
+
+    /// `stop`: the engine [engineId] closed its client. On the main thread,
+    /// which answers with it. After the last one the hang watch stops until a
+    /// `start`, and an open hang ends as lived through; what the system
+    /// reports is still recorded.
+    public func stop(engineId: String, completion: @escaping () -> Void) {
+        let atMs = mainThread.elapsedMs()
+        queue.async { [self] in
+            engines.remove(engineId)
+            if engines.isEmpty {
+                endHang(hangWatch.stop(nowMs: atMs))
+                store?.stopWatching()
             }
             completion()
         }
@@ -186,12 +206,13 @@ public final class NativeCrashCollector {
 
     /// The app lived through its open hang: the hang is a record now, or
     /// nothing. The file holds the final record until the inbox has it, so an
-    /// app killed in between reports it later, as the same record.
+    /// app killed in between, or an inbox that cannot take it, reports it
+    /// later, as the same record.
     private func endHang(_ ended: HangWatch.EndedHang?) {
         guard let ended, let store, store.watchesHangs else { return }
         if ended.reported, let record = record(startedAtMs: ended.startedAtMs, durationMs: ended.durationMs) {
             try? store.writeHang(run.runId, OpenHangFile(record: record, reportable: true))
-            store.addWatchedHang(record, nowMs: clock())
+            guard store.addWatchedHang(record, nowMs: clock()) else { return }
         }
         store.deleteHang(run.runId)
     }

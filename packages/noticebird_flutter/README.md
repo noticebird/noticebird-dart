@@ -113,8 +113,8 @@ The SDK never picks an API by itself.
 `platformReadFailures` (each `PlatformReadFailure` a read it went on
 without — `packageInfo` or `supportDirectory` — with its `error` and
 `stackTrace`, for a host that reports them) and `close()`, which puts back
-what the start installed (only while it is still the start's) and detaches
-the client; the `httpClient` stays the host's. A later `start` makes a client
+what the start installed (only while it is still the start's), stops the watch
+for hangs and detaches the client; the `httpClient` stays the host's. A later `start` makes a client
 of its own on the same stores: do not use the old `client` after `close()`. A second `start`, also one made
 while the first is starting, answers the first. It throws an `ArgumentError`
 only for an argument no start can work with, such as an `appName` the

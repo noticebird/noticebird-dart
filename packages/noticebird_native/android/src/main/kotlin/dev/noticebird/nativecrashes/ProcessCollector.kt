@@ -72,6 +72,7 @@ internal object ProcessCollector {
             "start" -> reply(result, fallback = emptyMap<String, Any>()) {
                 val arguments = call.arguments as? Map<*, *>
                 val started = ensureCore()?.start(
+                    engineId = arguments?.get("engineId") as? String ?: "",
                     strict = arguments?.get("strict") == true,
                     hangs = arguments?.get("hangs") == true,
                     diskWrites = arguments?.get("diskWrites") == true,
@@ -91,6 +92,15 @@ internal object ProcessCollector {
                     ensureCore()?.settle(recordId, delivered)
                 }
                 null
+            }
+            "stop" -> {
+                // On the main thread, whose answer to the hang watch this is too.
+                val atMs = SystemClock.uptimeMillis()
+                reply(result, fallback = null) {
+                    val engineId = (call.arguments as? Map<*, *>)?.get("engineId") as? String ?: ""
+                    emit(ensureCore()?.stop(engineId, atMs) ?: 0)
+                    null
+                }
             }
             "disable" -> reply(result, fallback = null) {
                 ensureCore()?.disable()

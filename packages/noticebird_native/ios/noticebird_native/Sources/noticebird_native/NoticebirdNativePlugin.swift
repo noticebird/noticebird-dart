@@ -69,7 +69,7 @@ public final class NoticebirdNativePlugin: NSObject, FlutterPlugin {
                 hangs: arguments["hangs"] as? Bool ?? false,
                 diskWrites: arguments["diskWrites"] as? Bool ?? false
             )
-            collector.start(options) { reply($0) }
+            collector.start(options, engineId: arguments["engineId"] as? String ?? "") { reply($0) }
         case "claim":
             collector.claim(max: arguments["max"] as? Int ?? 0) { reply($0) }
         case "settle":
@@ -80,6 +80,8 @@ public final class NoticebirdNativePlugin: NSObject, FlutterPlugin {
                 return
             }
             collector.settle(recordId: recordId, delivered: delivered) { reply(nil) }
+        case "stop":
+            collector.stop(engineId: arguments["engineId"] as? String ?? "") { reply(nil) }
         case "disable":
             collector.disable { reply(nil) }
         default:

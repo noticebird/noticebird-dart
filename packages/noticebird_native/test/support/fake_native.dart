@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -28,10 +29,17 @@ final class FakeNative {
   int startedAtMs = 1790330400000;
 
   final calls = <MethodCall>[];
+
+  /// The engines that started and did not stop since: while there is one, the
+  /// main thread is watched.
+  final watchedFor = <Object?>{};
   final inbox = <Map<String, Object?>>[];
   final settled = <(String, bool)>[];
   Object? claimReply;
   bool failStart = false;
+
+  /// Holds the answer of a `start` until it completes.
+  Completer<void>? startAnswers;
   bool throwOnClaim = false;
   MockStreamHandlerEventSink? arrivalSink;
 
@@ -68,8 +76,10 @@ final class FakeNative {
     switch (call.method) {
       case 'start':
         if (failStart) throw PlatformException(code: 'boom');
+        watchedFor.add(arguments!['engineId']);
         // Native code records the run at registration, before any start.
         writeRun(currentRunId, startedAtMs);
+        await startAnswers?.future;
         return {'runId': currentRunId, 'directory': directory.path};
       case 'claim':
         if (throwOnClaim) throw PlatformException(code: 'boom');
@@ -83,6 +93,9 @@ final class FakeNative {
           arguments!['recordId']! as String,
           arguments['delivered']! as bool,
         ));
+        return null;
+      case 'stop':
+        watchedFor.remove(arguments!['engineId']);
         return null;
     }
     return null;

@@ -71,7 +71,8 @@ the locale a feedback report carries — for a feedback form that shows what
 goes out. No device model leaves the device.
 
 `flush()` sends what waits; the client also drains kept feedback by itself
-when it is due. `close()` stops what the client does by itself.
+when it is due. `close()` stops what the client does by itself, the
+native capture's watch for hangs included.
 
 Native crash reports of earlier runs are an opt-in add-on:
 [`noticebird_native`](../noticebird_native), passed as

@@ -41,7 +41,7 @@ internal data class AppDescription(
 
 /**
  * This process's collector (the native contract): registration, the channel's
- * `start` / `claim` / `settle` / `disable`, the exit reader, the hang watch and
+ * `start` / `claim` / `settle` / `stop` / `disable`, the exit reader, the hang watch and
  * the JVM handler's record. Framework-free; the plugin calls it on one serial
  * thread, except [recordUncaught], which runs on the crashing thread.
  */
@@ -79,6 +79,9 @@ internal class CaptureCore(
 
     private val hangWatch = HangWatch()
     private var foreground = false
+
+    /** The engines that started and did not stop since. */
+    private val engines = mutableSetOf<String>()
 
     /** The record of the hang this run is in, or null. */
     private var openHang: NativeCrashRecord? = null
@@ -127,9 +130,11 @@ internal class CaptureCore(
      * initializes the exit watermark to now on the first enable, records this
      * run — a dormant one too — installs the JVM handler, reads new exits and
      * settles the hangs of earlier runs. Switching strict on strips the message from every record already in
-     * the inbox; without [hangs] the hang watch stops.
+     * the inbox; without [hangs] the hang watch stops. Until its [stop], the
+     * engine [engineId] is one the watch runs for.
      */
-    fun start(strict: Boolean, hangs: Boolean, diskWrites: Boolean): Started = store.locked {
+    fun start(engineId: String, strict: Boolean, hangs: Boolean, diskWrites: Boolean): Started = store.locked {
+        engines += engineId
         val previous = store.readState()
         // Before the state is written, so a strip cut short is redone by the next start.
         if (strict && !(previous.enabled && previous.strict)) store.stripMessages()
@@ -155,6 +160,19 @@ internal class CaptureCore(
     }
 
     fun settle(recordId: String, delivered: Boolean) = store.locked { store.settle(recordId, delivered) }
+
+    /**
+     * The engine [engineId] closed its client, as told on the main thread at
+     * [atMs]. After the last one the hang watch stops until a [start], and an
+     * open hang ends as lived through; what the system or the JVM handler
+     * reports is still recorded. Returns how many records it added.
+     */
+    fun stop(engineId: String, atMs: Long): Int {
+        engines -= engineId
+        if (engines.isNotEmpty()) return 0
+        recording = recording?.let { Recording(it.strict, hangs = false, it.normalizer) }
+        return endHang(hangWatch.stop(atMs))
+    }
 
     /** Deletes `v1/`, writes the disabled state and stops recording. */
     fun disable() = store.locked {
@@ -236,12 +254,15 @@ internal class CaptureCore(
         store.deleteHang(runId)
     }
 
-    /** Runs [write]; a file that cannot be written costs only itself. */
+    /**
+     * Runs [write]; a file that cannot be written costs only itself, and what
+     * it was to hold is written again: at the next tick, or the next start.
+     */
     private inline fun quietly(write: () -> Unit) {
         try {
             write()
         } catch (_: IOException) {
-            // The next tick writes again.
+            // A full disk, most likely.
         }
     }
 
@@ -301,37 +322,52 @@ internal class CaptureCore(
     /**
      * Decides whose the open hang of each earlier run is: the fatal report of
      * that run, or its own when the system has none and hangs are [reported].
-     * Returns how many records it added.
+     * One that cannot be written keeps its file for the next time, and does not
+     * hold up the others. Returns how many records it added.
      */
     private fun settleHangs(exitsRead: Boolean, reported: Boolean): Int {
         val hung = store.runs()
             .filter { it.runId != runId }
             .mapNotNull { run -> store.readHang(run.runId)?.let { run to it } }
+        val runs = hung.map { (run) -> run }
         var added = 0
         for ((run, hang) in hung) {
-            val inbox = store.stored().sortedWith(InboxStore.oldestFirst)
-            // Recorded, or given to its crash, before the app was killed with
-            // the file still there.
-            val settled = inbox.any {
-                it.recordId == hang.record.recordId ||
-                    it.record.runId == run.runId &&
-                    it.record.mainThreadHang?.startedAtMs == hang.record.occurredAtMs
-            } || hang.record.recordId in store.readSeen().ids
-            if (!settled) {
-                val crash = inbox.firstOrNull {
-                    it.record.kind.isFatal && it.claimedUntilMs == null && it.record.mainThreadHang == null &&
-                        hungRunOf(it.record, hung.map { (run) -> run }) == run.runId
-                }
-                if (crash != null) {
-                    store.giveHang(crash, hang.record)
-                } else if (!exitsRead) {
-                    continue
-                } else if (hang.reportable && reported && store.add(hang.record)) {
-                    added++
-                }
-            }
-            store.deleteHang(run.runId)
+            quietly { if (settleHang(run, hang, runs, exitsRead, reported)) added++ }
         }
+        return added
+    }
+
+    /** Settles the open [hang] of [run], one of the [hung]; true when it became a record. */
+    private fun settleHang(
+        run: RunRecord,
+        hang: OpenHangFile,
+        hung: List<RunRecord>,
+        exitsRead: Boolean,
+        reported: Boolean,
+    ): Boolean {
+        val inbox = store.stored().sortedWith(InboxStore.oldestFirst)
+        // Recorded, or given to its crash, before the app was killed with the
+        // file still there.
+        val settled = inbox.any {
+            it.recordId == hang.record.recordId ||
+                it.record.runId == run.runId &&
+                it.record.mainThreadHang?.startedAtMs == hang.record.occurredAtMs
+        } || hang.record.recordId in store.readSeen().ids
+        var added = false
+        if (!settled) {
+            val crash = inbox.firstOrNull {
+                it.record.kind.isFatal && it.claimedUntilMs == null && it.record.mainThreadHang == null &&
+                    hungRunOf(it.record, hung) == run.runId
+            }
+            if (crash != null) {
+                store.giveHang(crash, hang.record)
+            } else if (!exitsRead) {
+                return false
+            } else {
+                added = hang.reportable && reported && store.add(hang.record)
+            }
+        }
+        store.deleteHang(run.runId)
         return added
     }
 

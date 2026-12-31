@@ -207,7 +207,7 @@ final class _Run {
     final images = <Object, ({ShippedImage image, Set<AppBuild> builds})>{};
     for (final build in builds) {
       for (final image in build.images) {
-        (images[image.binary.key ?? image] ??= (
+        (images[image.binary?.key ?? image] ??= (
           image: image,
           builds: {},
         )).builds.add(build.app);
@@ -217,19 +217,20 @@ final class _Run {
     final used = <String>{};
     for (final (:image, :builds) in images.values) {
       final label = _labelOf(image);
-      var symbols = await finder.symbolsOf(image);
+      SymbolFile? symbols;
       String? reason;
-      // The server keeps the first file it gets for an image, so the
-      // engine's never goes without its lines, which Flutter publishes.
-      if (image.isEngine &&
-          image.binary.key != null &&
-          symbols?.detail != SymbolDetail.lines) {
-        try {
-          symbols = await engine.symbolsOf(image);
-        } on CliFailure catch (failure) {
-          symbols = null;
-          reason = failure.message;
-        }
+      try {
+        final found = await finder.symbolsOf(image);
+        // The server keeps the first file it gets for an image, so the
+        // engine's never goes without its lines, which Flutter publishes.
+        symbols =
+            image.isEngine &&
+                image.binary?.key != null &&
+                found?.detail != SymbolDetail.lines
+            ? await engine.symbolsOf(image)
+            : found;
+      } on CliFailure catch (failure) {
+        reason = failure.message;
       }
       if (symbols != null) {
         uploads.add(
@@ -238,7 +239,7 @@ final class _Run {
                 ? label
                 : '$label, names without lines',
             name: image.name,
-            key: image.binary.key,
+            key: image.binary?.key,
             file: symbols.file,
             builds: builds,
           ),
@@ -259,6 +260,7 @@ final class _Run {
 
   static String _labelOf(ShippedImage image) {
     final ShippedImage(:name, :binary) = image;
+    if (binary == null) return '$name, which cannot be read';
     return '$name ${binary.arch?.wireName ?? 'of an unknown architecture'} '
         '${binary.debugId ?? 'without a debug id'}';
   }
@@ -268,11 +270,17 @@ final class _Run {
 
   /// What makes the symbols of [image] turn up.
   static String _remedy(ShippedImage image) {
-    final isApple = image.binary.format == BinaryFormat.machO;
+    final binary = image.binary;
+    if (binary == null) {
+      return 'It is damaged, or of a kind this command does not know, so its '
+          'debug id is unknown: build the app again. If its maker ships it so, '
+          'accept that with --accept-missing ${image.name}.';
+    }
+    final isApple = binary.format == BinaryFormat.machO;
     final accept =
         'If its maker has no symbols for it, accept that with '
         '--accept-missing ${image.name}.';
-    if (image.binary.key == null) {
+    if (binary.key == null) {
       return 'No report can name it. '
           '${isApple ? '' : 'Link it with -Wl,--build-id=sha1. '}$accept';
     }

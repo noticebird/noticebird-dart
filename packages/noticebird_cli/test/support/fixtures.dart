@@ -70,7 +70,7 @@ Uint8List zipOf(Map<String, List<int>> files, {bool stored = false}) {
     for (final value in [0x314, 20, 8, stored ? 0 : 8, 0, 0x21]) {
       half(directory, value);
     }
-    word(directory, 0);
+    directory.add(_crc32Of(bytes));
     word(directory, data.length);
     word(directory, bytes.length);
     half(directory, nameBytes.length);
@@ -92,6 +92,13 @@ Uint8List zipOf(Map<String, List<int>> files, {bool stored = false}) {
   word(archive, directoryOffset);
   half(archive, 0);
   return archive.takeBytes();
+}
+
+/// The CRC-32 of [bytes] as zip writes it: gzip ends with the same one, and
+/// the length after it.
+List<int> _crc32Of(List<int> bytes) {
+  final packed = gzip.encode(bytes);
+  return packed.sublist(packed.length - 8, packed.length - 4);
 }
 
 /// An APK's manifest in Android's binary XML, as the format is documented

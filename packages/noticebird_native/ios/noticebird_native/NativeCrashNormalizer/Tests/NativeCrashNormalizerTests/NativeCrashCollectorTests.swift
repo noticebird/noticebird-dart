@@ -76,7 +76,7 @@ final class NativeCrashCollectorTests: XCTestCase {
     private func start(_ collector: NativeCrashCollector) -> [String: Any] {
         let done = expectation(description: "start")
         var reply: [String: Any] = [:]
-        collector.start(CaptureOptions(strict: false, hangs: false, diskWrites: false)) {
+        collector.start(CaptureOptions(strict: false, hangs: false, diskWrites: false), engineId: "ui") {
             reply = $0
             done.fulfill()
         }

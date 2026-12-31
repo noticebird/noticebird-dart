@@ -30,7 +30,10 @@ final class ShippedImage {
 
   /// The binary's file name, as a crash report gives it.
   final String name;
-  final BinaryImage binary;
+
+  /// Null when it cannot be read, so that nothing is known of it but its
+  /// [name].
+  final BinaryImage? binary;
 
   /// Flutter's engine, whose symbols Flutter publishes.
   bool get isEngine => name == 'Flutter' || name == 'libflutter.so';
@@ -240,10 +243,29 @@ final class _ArtifactReader {
 
   Future<List<ShippedImage>> _images(List<StoredFile> files) async => [
     for (final file in files)
-      if (BinaryImage.startsBinary(await file.head(BinaryImage.headBytes)))
-        for (final binary in BinaryImage.read(await file.onDisk(_scratch)))
-          ShippedImage(name: file.name, binary: binary),
+      for (final binary in await _binaries(file))
+        ShippedImage(name: file.name, binary: binary),
   ];
+
+  /// The images in [file], as [BinaryImage.read] answers them. A file that
+  /// cannot be opened, or taken out of the archive, may be a binary, so it is
+  /// one that cannot be read.
+  Future<List<BinaryImage?>> _binaries(StoredFile file) async {
+    final Uint8List head;
+    try {
+      head = await file.head(BinaryImage.headBytes);
+    } on FileSystemException {
+      return const [null];
+    } on CliFailure {
+      return const [null];
+    }
+    if (!BinaryImage.startsBinary(head)) return const [];
+    try {
+      return BinaryImage.read(await file.onDisk(_scratch));
+    } on CliFailure {
+      return const [null];
+    }
+  }
 
   /// R8 signs the code it writes with a line of JSON that names the mapping
   /// it wrote. A library that went through R8 on its own leaves its line

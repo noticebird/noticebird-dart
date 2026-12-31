@@ -11,7 +11,8 @@ import 'stored_file.dart';
 /// A file in a [ZipArchive].
 typedef ZipEntry = ({
   String name,
-  bool deflated,
+  int method,
+  int crc32,
   int headerOffset,
   int compressedBytes,
   int bytes,
@@ -96,11 +97,11 @@ final class ZipArchive {
         Uint8List.sublistView(directory, at + 46, nameEnd),
         allowMalformed: true,
       );
-      final method = directory.getUint16(at + 10, Endian.little);
-      if (!name.endsWith('/') && (method == 0 || method == 8)) {
+      if (!name.endsWith('/')) {
         entries.add((
           name: name,
-          deflated: method == 8,
+          method: directory.getUint16(at + 10, Endian.little),
+          crc32: directory.getUint32(at + 16, Endian.little),
           headerOffset: directory.getUint32(at + 42, Endian.little),
           compressedBytes: directory.getUint32(at + 20, Endian.little),
           bytes: directory.getUint32(at + 24, Endian.little),
@@ -111,9 +112,12 @@ final class ZipArchive {
     return entries;
   }
 
-  /// [entry] expanded; it fails when there is more of it than the directory
-  /// said, or than a debug file may be.
+  /// [entry] expanded. It fails when that is not what the directory says, by
+  /// its length and its CRC-32, or is more than a debug file may be.
   Stream<List<int>> read(ZipEntry entry) async* {
+    if (entry.method != _stored && entry.method != _deflate) {
+      throw _damaged(entry);
+    }
     final open = await _file.open();
     final Uint8List header;
     try {
@@ -130,25 +134,30 @@ final class ZipArchive {
         view.getUint16(26, Endian.little) +
         view.getUint16(28, Endian.little);
     final compressed = _file.openRead(start, start + entry.compressedBytes);
+    final crc = _Crc32();
     var bytes = 0;
     try {
       await for (final chunk
-          in entry.deflated
+          in entry.method == _deflate
               ? compressed.transform(ZLibDecoder(raw: true))
               : compressed) {
         bytes += chunk.length;
         if (bytes > entry.bytes || bytes > maxExpandedBytes) {
           throw _damaged(entry);
         }
+        crc.add(chunk);
         yield chunk;
       }
     } on FormatException {
       throw _damaged(entry);
     }
+    if (bytes != entry.bytes || crc.value != entry.crc32) {
+      throw _damaged(entry);
+    }
   }
 
-  static CliFailure _damaged(ZipEntry entry) => CliFailure(
-    '${entry.name.split('/').last} cannot be taken out of its archive.',
+  CliFailure _damaged(ZipEntry entry) => CliFailure(
+    '${entry.name.split('/').last} cannot be taken out of $shown.',
   );
 }
 
@@ -208,6 +217,7 @@ Future<PackedFile> packFile(
 
 /// 1980-01-01, the first day a zip archive can name.
 const _date = 0x21;
+const _stored = 0;
 const _deflate = 8;
 const _version = 20;
 

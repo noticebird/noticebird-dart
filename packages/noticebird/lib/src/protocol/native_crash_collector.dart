@@ -39,6 +39,13 @@ abstract interface class NativeCrashCollector {
   /// Ends the claim on [recordId]: [delivered] deletes the report; otherwise
   /// it becomes claimable again once its lease runs out.
   Future<void> settle(String recordId, {required bool delivered});
+
+  /// This engine's client closed ([NoticebirdClient.close]): its run is no
+  /// longer kept up to date, and what the collector does by itself for this
+  /// engine, such as watching for hangs, stops until the next [start].
+  /// Reports stay for a later run, and the operating system still keeps those
+  /// of a crash after this. Nothing is deleted.
+  Future<void> stop();
 }
 
 /// This engine's run, as the collector records it in the run ledger.

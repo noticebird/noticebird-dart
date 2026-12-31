@@ -47,7 +47,7 @@ final class EngineSymbols {
   /// The symbols of [image], an engine. Throws a [CliFailure] that says why
   /// there are none.
   Future<SymbolFile> symbolsOf(ShippedImage image) async {
-    final artifact = switch ((image.binary.format, image.binary.arch)) {
+    final artifact = switch ((image.binary?.format, image.binary?.arch)) {
       (BinaryFormat.machO, NativeArch.arm64) => 'ios-release/artifacts.zip',
       (BinaryFormat.elf, NativeArch.arm64) =>
         'android-arm64-release/symbols.zip',
@@ -65,7 +65,7 @@ final class EngineSymbols {
       artifact,
     ));
     for (final (key, found) in await symbolsIn(archive, image.name, _scratch)) {
-      if (key == image.binary.key) return found;
+      if (key == image.binary?.key) return found;
     }
     throw CliFailure(
       'the symbols of engine ${engine.revision} are of another binary. Run '

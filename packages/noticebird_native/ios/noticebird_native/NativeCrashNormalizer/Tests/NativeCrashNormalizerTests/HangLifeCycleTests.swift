@@ -21,11 +21,26 @@ final class HangLifeCycleTests: XCTestCase {
         }
     }
 
+    /// A disk that takes no new inbox record while it is full.
+    private final class Disk: FileManager {
+        var isFull = false
+
+        override func createDirectory(
+            at url: URL,
+            withIntermediateDirectories createIntermediates: Bool,
+            attributes: [FileAttributeKey: Any]? = nil
+        ) throws {
+            if isFull { throw CocoaError(.fileWriteOutOfSpace) }
+            try super.createDirectory(at: url, withIntermediateDirectories: createIntermediates, attributes: attributes)
+        }
+    }
+
     /// One process: its collector, driven as the plugin drives it.
     private final class Process {
         let run: RunInfo
         let source = FakeSource()
         let main = FakeMainThread()
+        let disk = Disk()
         let collector: NativeCrashCollector
         private let clock: Clock
         private(set) var arrivals = 0
@@ -37,7 +52,7 @@ final class HangLifeCycleTests: XCTestCase {
             collector = NativeCrashCollector(
                 source: source,
                 run: run,
-                openStore: { try NativeCrashStore(rootDirectory: root) },
+                openStore: { [disk] in try NativeCrashStore(rootDirectory: root, fileManager: disk) },
                 inAppBinaryNames: { [] },
                 clock: { clock.now },
                 mainThread: main.mainThread,
@@ -48,8 +63,13 @@ final class HangLifeCycleTests: XCTestCase {
             drain()
         }
 
-        func start(hangs: Bool = true) {
-            collector.start(CaptureOptions(strict: false, hangs: hangs, diskWrites: false)) { _ in }
+        func start(hangs: Bool = true, engineId: String = "ui") {
+            collector.start(CaptureOptions(strict: false, hangs: hangs, diskWrites: false), engineId: engineId) { _ in }
+            drain()
+        }
+
+        func stop(engineId: String = "ui") {
+            collector.stop(engineId: engineId) {}
             drain()
         }
 
@@ -314,6 +334,119 @@ final class HangLifeCycleTests: XCTestCase {
         XCTAssertTrue(files(of: disabled).isEmpty)
         XCTAssertTrue(inbox().isEmpty)
         XCTAssertEqual(json("state.json"), ["version": .integer(1), "enabled": .bool(false)])
+    }
+
+    func testAfterTheLastEnginesStopNothingIsWatchedUntilAStart() {
+        let process = started()
+        process.start(engineId: "other")
+        process.stop()
+        process.idle(1)
+        XCTAssertEqual(process.main.scheduledCount, 1, "the other engine still wants the watch")
+
+        process.stop(engineId: "other")
+        let pings = process.main.pingCount
+        let alive = json("runs/\(process.run.runId)/alive.json")
+        process.hang(6000)
+        XCTAssertEqual(process.main.pingCount, pings)
+        XCTAssertEqual(process.main.scheduledCount, 0)
+        XCTAssertEqual(json("runs/\(process.run.runId)/alive.json"), alive)
+        XCTAssertNil(marker(process))
+        XCTAssertTrue(inbox().isEmpty)
+
+        process.start()
+        process.hang(3000)
+        XCTAssertNotNil(marker(process), "a new start watches again")
+    }
+
+    func testStopEndsAnOpenHangAsLivedThroughAndKeepsTheReportsACrashAfterItIncluded() {
+        let process = hung()
+        process.stop()
+        process.answer()
+        XCTAssertNil(marker(process))
+        XCTAssertEqual(inbox().map { $0["source"] }, [.string("hangWatch")])
+        XCTAssertEqual(json("state.json")?["hangs"], .bool(true))
+
+        let next = started()
+        next.deliver(report(pid: process.run.pid))
+        XCTAssertEqual(next.claim().map { $0["kind"] as? String }, ["crash"])
+        XCTAssertEqual(inbox().count, 2)
+    }
+
+    func testAHangTheInboxCannotTakeStaysForTheNextStart() {
+        let process = hung()
+        process.disk.isFull = true
+        process.answer()
+        XCTAssertTrue(inbox().isEmpty)
+        XCTAssertNotNil(marker(process))
+
+        // Its grace is over, and the disk is full again.
+        let next = started()
+        clock.now += 24 * hour
+        next.disk.isFull = true
+        next.deliver(report(pid: 77))
+        XCTAssertTrue(inbox().isEmpty)
+        XCTAssertNotNil(marker(process))
+
+        XCTAssertEqual(started().deliverAll().map { $0["runId"] as? String }, [process.run.runId])
+        XCTAssertNil(marker(process))
+        XCTAssertTrue(started().claim().isEmpty, "told once")
+    }
+
+    func testAMetricKitHangTheInboxCannotTakeLeavesTheWatchedOne() {
+        let recovered = started()
+        recovered.hang(3000)
+        recovered.answer()
+        let open = hung()
+        let next = started()
+        next.disk.isFull = true
+        next.deliver(
+            report(.hang, pid: recovered.run.pid, durationMs: 3400),
+            report(.hang, pid: open.run.pid, durationMs: 3400)
+        )
+        XCTAssertEqual(marker(open)?.reportable, true)
+
+        clock.now += 24 * hour
+        let claimed = started().claim()
+        XCTAssertEqual(claimed.map { $0["source"] as? String }, ["hangWatch", "hangWatch"])
+        XCTAssertEqual(Set(claimed.map { $0["runId"] as? String }), [recovered.run.runId, open.run.runId])
+    }
+
+    func testAnAppKilledWhileAMetricKitHangTakesTheWatchedOnesPlaceReportsItOnce() throws {
+        let recovered = started()
+        recovered.hang(3000)
+        recovered.answer()
+        let open = hung()
+        let waiting = try XCTUnwrap(FileManager.default.contentsOfDirectory(atPath: v1.appendingPathComponent("inbox").path).first)
+        let paths = ["inbox/\(waiting)", "runs/\(open.run.runId)/hang.json"].map(v1.appendingPathComponent)
+        let before = try paths.map { try Data(contentsOf: $0) }
+        started().deliver(
+            report(.hang, pid: recovered.run.pid, durationMs: 3400),
+            report(.hang, pid: open.run.pid, durationMs: 3400)
+        )
+        // Killed once the inbox had MetricKit's reports, before anything else.
+        for (path, data) in zip(paths, before) { try data.write(to: path) }
+
+        let told = started().deliverAll()
+        XCTAssertEqual(told.map { $0["source"] as? String }, ["metricKit", "metricKit"])
+        XCTAssertEqual(Set(told.map { $0["runId"] as? String }), [recovered.run.runId, open.run.runId])
+        clock.now += 24 * hour
+        XCTAssertTrue(started().claim().isEmpty, "told once")
+        XCTAssertNil(marker(open))
+    }
+
+    func testAMetricKitHangCostsAFullInboxNoOtherReport() {
+        let process = started()
+        process.hang(3000)
+        process.answer()
+        let pid = process.run.pid
+        for index in 0..<19 {
+            process.deliver(report(.hang, pid: 1, durationMs: 5000, at: clock.now - 1000 + Int64(index)))
+        }
+        XCTAssertEqual(inbox().count, 20)
+        process.deliver(report(.hang, pid: pid, durationMs: 3000))
+        XCTAssertEqual(inbox().count, 20)
+        XCTAssertEqual(inbox().filter { $0["pid"] == .integer(1) }.count, 19)
+        XCTAssertEqual(inbox().filter { $0["pid"] == .integer(pid) }.map { $0["source"] }, [.string("metricKit")])
     }
 
     func testASecondEnginesStartNeitherRestartsTheWatchNorSettlesItsOwnHang() {

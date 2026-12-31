@@ -118,7 +118,7 @@ class JvmCrashHandlerTest {
         val directory = File(root, "v1")
         val platform = FakePlatform(now = 1_758_787_200_000L, pid = 4312)
         val core = CaptureCore(directory, platform, runIdOf(1))
-        core.start(strict = false, hangs = false, diskWrites = false)
+        core.start("ui", strict = false, hangs = false, diskWrites = false)
         val previous = RecordingHandler()
         val handler = ChainingExceptionHandler(previous, platform.record!!)
 

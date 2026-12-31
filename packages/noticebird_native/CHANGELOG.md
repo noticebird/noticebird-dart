@@ -30,6 +30,9 @@ Changes:
   run; a crash, a watchdog kill or an ANR says which hang its run ended in
   (`mainThreadHang`); and a run that ended in a hang without a report of the
   system gives one of its own. The system's report of the same hang goes first.
+- The watch stops when the last client that started it is closed. Crashes are
+  still recorded then.
+- A hang that cannot be written, on a full disk, is kept for a later start.
 - iOS: a MetricKit hang shorter than two seconds is no longer reported.
 - While the watch runs, a run's last sign of life is at most five seconds old,
   also when the app did nothing or was stuck.

@@ -127,18 +127,24 @@ final class NativeCrashCapture implements NativeCrashCollector {
   RunLedger? _ledger;
   AppLifecycleListener? _lifecycle;
 
+  /// How often [stop] was called: a [start] that sees it change under way was
+  /// stopped, and starts nothing more.
+  int _stops = 0;
+
   @override
   Future<void> start(NativeRunInfo run) async {
     if (!_supported || _ledger != null) return;
+    final stops = _stops;
     try {
       // A host that builds its client before the binding exists (before
       // runApp or WidgetsFlutterBinding.ensureInitialized) starts native
       // capture without one, and a platform channel needs it. runApp creates it moments later; wait for
       // that rather than initialize it here, in a zone that is not the app's.
-      if (!await _awaitBinding()) return;
+      if (!await _awaitBinding() || stops != _stops) return;
       // Every engine calls start, debug builds too: it tells the native side
       // that the host still has native capture configured.
       final reply = await _methods.invokeMapMethod<String, Object?>('start', {
+        'engineId': _engineId,
         'strict': run.privacyProfile == CrashPrivacyProfile.regulatedStrict,
         'hangs': hangs,
         'diskWrites': diskWrites,
@@ -146,6 +152,7 @@ final class NativeCrashCapture implements NativeCrashCollector {
       final runId = reply?['runId'];
       final directory = reply?['directory'];
       if (runId is! String || directory is! String || runId.isEmpty) return;
+      if (stops != _stops) return;
       final ledger = RunLedger(
         directory: Directory(directory),
         runId: runId,
@@ -254,6 +261,22 @@ final class NativeCrashCapture implements NativeCrashCollector {
       });
     } catch (_) {
       // An unsettled claim expires with its lease.
+    }
+  }
+
+  @override
+  Future<void> stop() async {
+    if (!_supported) return;
+    _stops++;
+    final ledger = _ledger;
+    _ledger = null;
+    _lifecycle?.dispose();
+    _lifecycle = null;
+    ledger?.flush();
+    try {
+      await _methods.invokeMethod<void>('stop', {'engineId': _engineId});
+    } catch (_) {
+      // Reporting must never affect the host application.
     }
   }
 

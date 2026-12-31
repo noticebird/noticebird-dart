@@ -162,7 +162,7 @@ final class RunLedger {
         includeDebugBuilds: includeDebugBuilds,
       );
 
-  /// Writes anything pending now; for tests and shutdown.
+  /// Writes anything pending now, so that no write is left to come.
   void flush() {
     if (_pending != null) _writeNow();
   }

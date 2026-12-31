@@ -22,7 +22,7 @@ class CaptureCoreTest {
         return CaptureCore(directory, platform, runIdOf(++runs)) to platform
     }
 
-    private fun CaptureCore.started(strict: Boolean = false) = start(strict = strict, hangs = false, diskWrites = false)
+    private fun CaptureCore.started(strict: Boolean = false) = start("ui", strict = strict, hangs = false, diskWrites = false)
 
     private fun CaptureCore.claimAll() = claim(20).map { StoredRecord.fromJson(it).record }
 

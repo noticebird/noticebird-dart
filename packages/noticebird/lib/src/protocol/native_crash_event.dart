@@ -14,10 +14,12 @@ import 'text_sanitizer.dart';
 /// which is worse than a missing one — or belongs to a run that is not
 /// [NativeRecordedRun.reportable].
 ///
-/// The event carries the app, platform, session, route, trail and last sign of
-/// life of the run the report is of, never another's, and never identity or
-/// `extra`. That is the current run only for a report of what it lived through:
-/// then the event has no last sign of life. With [withDiagnostics]
+/// The event carries the session, route, trail, foreground state and last sign
+/// of life of the run the report is of, never another's, and never identity or
+/// `extra`. Its app and platform are that run's too, unless it recorded none:
+/// then a run of the same version and build lends them. The run is the current
+/// one only for a report of what it lived through: then the event has no last
+/// sign of life. With [withDiagnostics]
 /// ([NoticebirdConfig.nativeCrashDiagnostics]) it carries the app's diagnostics
 /// of that run too, by the rules again ([restoreDiagnostics]). Under
 /// [CrashPrivacyProfile.regulatedStrict] it carries no trail and no diagnostics
@@ -39,7 +41,8 @@ CrashEvent? buildNativeCrashEvent(
   final message = strict ? type : _message(record, type);
   final engine = context.engine;
   final routeTemplate = context.withTrail ? engine.routeTemplate : null;
-  final foreground = record.foreground ?? engine.foreground;
+  final foreground =
+      record.foreground ?? (context.withTrail ? engine.foreground : null);
   final kind = record.kind;
   final source = record.source;
   final terminationCode = record.terminationCode;
@@ -301,16 +304,18 @@ final class _Context {
   final DateTime? lastAliveAt;
 
   /// False when [engine] only lends its metadata to a run in which no Dart
-  /// ran: its route, trail and diagnostics belong to another run.
+  /// ran, or that the ledger no longer holds: its route, trail, foreground and
+  /// diagnostics belong to another run.
   final bool withTrail;
 }
 
-/// Matches [record] to its run, strongest evidence first: the run id the
-/// collector named; the process id; the time window alone; and finally the most recent
-/// run of the same version and build (a crash before Dart started, or a run
-/// the ledger no longer holds). A run whose process id is known to be another
-/// than the report's is never it, and the current run only by its run id or,
-/// for a report of what the app lived through, its process id.
+/// Matches [record] to its run. The run id the collector named decides alone:
+/// a run the ledger no longer holds is never taken for another. Without one,
+/// strongest evidence first: the process id; the time window; and finally the
+/// most recent run of the same version and build. A run whose process id is
+/// known to be another than the report's is never it, and the current run only
+/// by its run id or, for a report of what the app lived through, its process
+/// id.
 _Context? _attribute(NativeCrashRecord record, List<NativeRecordedRun> runs) {
   final ordered = [...runs]..sort((a, b) => a.startedAt.compareTo(b.startedAt));
   NativeRecordedRun? nextOf(NativeRecordedRun run) {
@@ -332,35 +337,34 @@ _Context? _attribute(NativeCrashRecord record, List<NativeRecordedRun> runs) {
     return next == null || record.occurredAt.isBefore(next.startedAt);
   }
 
-  final runId = record.runId;
-  final pid = record.pid;
-  final candidates = ordered.where(
-    (run) =>
-        sameBuild(run) && (pid == null || run.pid == null || run.pid == pid),
-  );
-  final earlier = candidates.where((run) => !run.isCurrent);
-  NativeRecordedRun? crashed = runId == null
-      ? null
-      : ordered.where((run) => run.runId == runId).firstOrNull;
-  // Process ids are reused, but hardly ever within the few runs the ledger
-  // keeps; of several, the run that lived last. The window is not required
-  // here, so a timestamp slightly past the next start still finds its
-  // process. MetricKit's time is the start of the period it reports on, which
-  // may lie before the run: there the process id decides alone. A crash ended
-  // its run, so that is never the current one.
-  crashed ??= pid == null
-      ? null
-      : _lastAlive(
-          (record.kind.isFatal ? earlier : candidates).where(
-            (run) =>
-                run.pid == pid &&
-                (record.source == NativeReportSource.metricKit ||
-                    !run.startedAt.isAfter(record.occurredAt)),
-          ),
-        );
-  crashed ??= earlier.where(inWindow).lastOrNull;
-  if (crashed == null && record.appVersion != null && record.appBuild != null) {
-    crashed = earlier
+  NativeRecordedRun? matching() {
+    final pid = record.pid;
+    final candidates = ordered.where(
+      (run) =>
+          sameBuild(run) && (pid == null || run.pid == null || run.pid == pid),
+    );
+    final earlier = candidates.where((run) => !run.isCurrent);
+    // Process ids are reused, but hardly ever within the few runs the ledger
+    // keeps; of several, the run that lived last. The window is not required
+    // here, so a timestamp slightly past the next start still finds its
+    // process. MetricKit's time is the start of the period it reports on, which
+    // may lie before the run: there the process id decides alone. A crash ended
+    // its run, so that is never the current one.
+    final ofProcess = pid == null
+        ? null
+        : _lastAlive(
+            (record.kind.isFatal ? earlier : candidates).where(
+              (run) =>
+                  run.pid == pid &&
+                  (record.source == NativeReportSource.metricKit ||
+                      !run.startedAt.isAfter(record.occurredAt)),
+            ),
+          );
+    final found = ofProcess ?? earlier.where(inWindow).lastOrNull;
+    if (found != null || record.appVersion == null || record.appBuild == null) {
+      return found;
+    }
+    return earlier
         .where(
           (run) =>
               run.appVersion == record.appVersion &&
@@ -368,6 +372,11 @@ _Context? _attribute(NativeCrashRecord record, List<NativeRecordedRun> runs) {
         )
         .lastOrNull;
   }
+
+  final runId = record.runId;
+  final crashed = runId == null
+      ? matching()
+      : ordered.where((run) => run.runId == runId).firstOrNull;
 
   if (crashed != null && !crashed.reportable) return null;
 
@@ -424,10 +433,22 @@ NativeRecordedRun? _lastAlive(Iterable<NativeRecordedRun> runs) =>
     });
 
 /// The engine that speaks for a run: one that delivered (the UI engine)
-/// wins over a headless one.
+/// wins over a headless one, and of several the one that wrote last, since a
+/// client that was closed left its record behind.
 NativeEngineRecord? _representative(List<NativeEngineRecord> engines) =>
-    engines.where((engine) => engine.delivers).firstOrNull ??
-    engines.firstOrNull;
+    _lastWritten(engines.where((engine) => engine.delivers)) ??
+    _lastWritten(engines);
+
+/// The one of [engines] that wrote last, or null of none.
+NativeEngineRecord? _lastWritten(Iterable<NativeEngineRecord> engines) =>
+    engines.fold(null, (last, engine) {
+      if (last == null) return engine;
+      final lastAt = last.updatedAt;
+      final at = engine.updatedAt;
+      return at != null && (lastAt == null || at.isAfter(lastAt))
+          ? engine
+          : last;
+    });
 
 DateTime _clamp(DateTime value, DateTime lower, DateTime? upper) {
   final utc = value.toUtc();

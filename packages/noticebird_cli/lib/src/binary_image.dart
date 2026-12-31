@@ -65,34 +65,40 @@ final class BinaryImage {
         _machOWidth(view) != null;
   }
 
-  /// The images in [file]: one for each architecture, none when it is no
-  /// binary or not a whole one.
-  static List<BinaryImage> read(File file) {
+  /// The images in [file], one for each architecture: none when the file is no
+  /// binary, and null for one that cannot be read, because it is damaged, of a
+  /// kind this does not know, or in a file that does not open.
+  static List<BinaryImage?> read(File file) {
     final RandomAccessFile open;
     try {
       open = file.openSync();
     } on FileSystemException {
-      return const [];
+      return const [null];
     }
     try {
-      final reader = _Reader(open);
-      final head = reader.view(0, headBytes);
-      if (head.getUint32(0) == _elfMagic) return [_elf(reader)];
-      if (!_isUniversal(head)) return [?_machO(reader, 0)];
-      final wide = head.getUint32(0) == 0xcafebabf;
-      final entryBytes = wide ? 32 : 20;
-      final slices = reader.view(8, head.getUint32(4) * entryBytes);
-      return [
-        for (var at = 0; at < slices.lengthInBytes; at += entryBytes)
-          ?_machO(
-            reader,
-            wide ? slices.getUint64(at + 8) : slices.getUint32(at + 8),
-          ),
-      ];
-    } on _Malformed {
-      return const [];
+      return _orUnreadable(() {
+        final head = open.readSync(headBytes);
+        if (!startsBinary(head)) return const [];
+        final reader = _Reader(open);
+        final view = ByteData.sublistView(head);
+        if (view.getUint32(0) == _elfMagic) return [_elf(reader)];
+        return _isUniversal(view)
+            ? _universal(reader, view)
+            : _machO(reader, 0);
+      });
     } finally {
       open.closeSync();
+    }
+  }
+
+  /// What [read] answers, or one image that cannot be read.
+  static List<BinaryImage?> _orUnreadable(List<BinaryImage?> Function() read) {
+    try {
+      return read();
+    } on _Malformed {
+      return const [null];
+    } on FileSystemException {
+      return const [null];
     }
   }
 
@@ -107,6 +113,24 @@ final class BinaryImage {
       const {0xcafebabe, 0xcafebabf}.contains(head.getUint32(0)) &&
       head.getUint32(4) <= _maxSlices;
 
+  /// Each half of a universal binary on its own: a bad one does not cost the
+  /// others.
+  static List<BinaryImage?> _universal(_Reader reader, ByteData head) {
+    final wide = head.getUint32(0) == 0xcafebabf;
+    final entryBytes = wide ? 32 : 20;
+    final slices = reader.view(8, head.getUint32(4) * entryBytes);
+    if (slices.lengthInBytes == 0) throw const _Malformed();
+    return [
+      for (var at = 0; at < slices.lengthInBytes; at += entryBytes)
+        ..._orUnreadable(
+          () => _machO(
+            reader,
+            wide ? slices.getUint64(at + 8) : slices.getUint32(at + 8),
+          ),
+        ),
+    ];
+  }
+
   /// Whether the Mach-O file that starts with [head] is a 64-bit one; null
   /// when it is no Mach-O file.
   static bool? _machOWidth(ByteData head) =>
@@ -116,17 +140,22 @@ final class BinaryImage {
         _ => null,
       };
 
-  /// An object file on its way to the linker: no binary of its own.
+  /// An object file on its way to the linker, and an archive of them (a
+  /// static library): no binary of its own.
   static const _objectFile = 0x1;
+  static const _objectArchiveMagic = 0x213c6172;
   static const _dsymFile = 0xa;
 
-  static BinaryImage? _machO(_Reader reader, int offset) {
-    final wide = _machOWidth(reader.view(offset, 4));
-    if (wide == null) return null;
+  /// The image at [offset], or none for what the linker takes.
+  static List<BinaryImage> _machO(_Reader reader, int offset) {
+    final magic = reader.view(offset, 4);
+    if (magic.getUint32(0) == _objectArchiveMagic) return const [];
+    final wide = _machOWidth(magic);
+    if (wide == null) throw const _Malformed();
     final header = reader.view(offset, 28);
     int word(int at) => header.getUint32(at, Endian.little);
     final type = word(12);
-    if (type == _objectFile) return null;
+    if (type == _objectFile) return const [];
     final commandBytes = word(20);
     if (commandBytes > _maxLoadCommandBytes) throw const _Malformed();
     final commands = reader.view(offset + (wide ? 32 : 28), commandBytes);
@@ -147,16 +176,18 @@ final class BinaryImage {
       }
       at += size;
     }
-    return BinaryImage(
-      format: BinaryFormat.machO,
-      debugId: debugId,
-      arch: _machOArch(word(4), word(8) & 0xffffff),
-      symbols: type != _dsymFile
-          ? SymbolDetail.none
-          : hasLines
-          ? SymbolDetail.lines
-          : SymbolDetail.names,
-    );
+    return [
+      BinaryImage(
+        format: BinaryFormat.machO,
+        debugId: debugId,
+        arch: _machOArch(word(4), word(8) & 0xffffff),
+        symbols: type != _dsymFile
+            ? SymbolDetail.none
+            : hasLines
+            ? SymbolDetail.lines
+            : SymbolDetail.names,
+      ),
+    ];
   }
 
   static bool _hasLineSection(
@@ -211,39 +242,50 @@ final class BinaryImage {
       return reader.view(offset, entryBytes * count);
     }
 
-    final sectionBytes = half(wide ? 58 : 46);
-    final sections = table(
-      word(header, wide ? 40 : 32),
-      sectionBytes,
-      half(wide ? 60 : 48),
-      wide ? 64 : 40,
-    );
-    ({int type, int offset, int bytes, int name}) section(int at) => (
-      type: sections.getUint32(at + 4, Endian.little),
-      offset: word(sections, at + (wide ? 24 : 16)),
-      bytes: word(sections, at + (wide ? 32 : 20)),
-      name: sections.getUint32(at, Endian.little),
-    );
-    final namesAt = half(wide ? 62 : 50) * sectionBytes;
-    final names = namesAt < sections.lengthInBytes ? section(namesAt) : null;
-    String? debugId;
-    var hasSymbols = false;
-    var hasLines = false;
-    for (var at = 0; at < sections.lengthInBytes; at += sectionBytes) {
-      final (:type, :offset, :bytes, :name) = section(at);
-      if (bytes == 0 || type == _withoutBytes) continue;
-      if (type == _noteSection) debugId ??= _buildId(reader, offset, bytes);
-      if (type == _symbolTable) hasSymbols = true;
-      if (names != null && name < names.bytes) {
-        // Long enough to tell them from `.debug_line_str`.
-        final count = min(13, names.bytes - name);
-        final text = _text(reader.view(names.offset + name, count), 0, count);
-        hasLines |= text == '.debug_line' || text == '.zdebug_line';
+    ({String? debugId, SymbolDetail symbols}) fromSections() {
+      final sectionBytes = half(wide ? 58 : 46);
+      final sections = table(
+        word(header, wide ? 40 : 32),
+        sectionBytes,
+        half(wide ? 60 : 48),
+        wide ? 64 : 40,
+      );
+      ({int type, int offset, int bytes, int name}) section(int at) => (
+        type: sections.getUint32(at + 4, Endian.little),
+        offset: word(sections, at + (wide ? 24 : 16)),
+        bytes: word(sections, at + (wide ? 32 : 20)),
+        name: sections.getUint32(at, Endian.little),
+      );
+      final namesAt = half(wide ? 62 : 50) * sectionBytes;
+      final names = namesAt < sections.lengthInBytes ? section(namesAt) : null;
+      String? debugId;
+      var hasSymbols = false;
+      var hasLines = false;
+      for (var at = 0; at < sections.lengthInBytes; at += sectionBytes) {
+        final (:type, :offset, :bytes, :name) = section(at);
+        if (bytes == 0 || type == _withoutBytes) continue;
+        if (type == _noteSection) debugId ??= _buildId(reader, offset, bytes);
+        if (type == _symbolTable) hasSymbols = true;
+        if (names != null && name < names.bytes) {
+          // Long enough to tell them from `.debug_line_str`.
+          final count = min(13, names.bytes - name);
+          final text = _text(reader.view(names.offset + name, count), 0, count);
+          hasLines |= text == '.debug_line' || text == '.zdebug_line';
+        }
       }
+      return (
+        debugId: debugId,
+        // The names come from the symbol table: without one a file is not
+        // taken, whatever else it holds.
+        symbols: !hasSymbols
+            ? SymbolDetail.none
+            : hasLines
+            ? SymbolDetail.lines
+            : SymbolDetail.names,
+      );
     }
-    if (debugId == null) {
-      // A packed library may have lost its sections; what the system loads,
-      // and reads the id from, are its segments.
+
+    String? idFromSegments() {
       final segmentBytes = half(wide ? 54 : 42);
       final segments = table(
         word(header, wide ? 32 : 28),
@@ -253,13 +295,27 @@ final class BinaryImage {
       );
       for (var at = 0; at < segments.lengthInBytes; at += segmentBytes) {
         if (segments.getUint32(at, Endian.little) != _noteSegment) continue;
-        debugId ??= _buildId(
+        final id = _buildId(
           reader,
           word(segments, at + (wide ? 8 : 4)),
           word(segments, at + (wide ? 32 : 16)),
         );
+        if (id != null) return id;
       }
+      return null;
     }
+
+    // A packed library may have lost its sections, or hold bad ones; what the
+    // system loads, and reads the id from, are its segments.
+    ({String? debugId, SymbolDetail symbols})? sections;
+    try {
+      sections = fromSections();
+    } on _Malformed {
+      sections = null;
+    }
+    final debugId = sections?.debugId ?? idFromSegments();
+    // Only sections that read can say that there is no id.
+    if (sections == null && debugId == null) throw const _Malformed();
     return BinaryImage(
       format: BinaryFormat.elf,
       debugId: debugId,
@@ -270,13 +326,7 @@ final class BinaryImage {
         3 => NativeArch.x86,
         _ => null,
       },
-      // The names come from the symbol table: without one a file is not
-      // taken, whatever else it holds.
-      symbols: !hasSymbols
-          ? SymbolDetail.none
-          : hasLines
-          ? SymbolDetail.lines
-          : SymbolDetail.names,
+      symbols: sections?.symbols ?? SymbolDetail.none,
     );
   }
 
