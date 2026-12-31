@@ -353,8 +353,8 @@ const _states = {'is', 'was', 'are', 'were', 'equals', 'wordt', 'werd'};
 /// leads to the value (`Incorrect API key provided: abc`).
 const _handedOver = {
   // English.
-  'entered', 'given', 'issued', 'obtained', 'passed', 'provided', 'received',
-  'returned', 'saved', 'sent', 'stored', 'supplied', 'used',
+  'entered', 'given', 'obtained', 'passed', 'provided', 'received', 'returned',
+  'sent', 'supplied', 'used',
   // Dutch.
   'gebruikt', 'gegeven', 'ingevoerd', 'ontvangen',
 };
@@ -363,8 +363,8 @@ const _handedOver = {
 /// after one of the [_changeLinks]: `set "…"`, `changed from "…" to "…"`.
 const _changed = {
   // English.
-  'change', 'changed', 'changing', 'refreshed', 'renewed', 'replaced', 'reset',
-  'rotated', 'set', 'setting', 'updated',
+  'change', 'changed', 'changing', 'replaced', 'reset', 'rotated', 'set',
+  'setting', 'updated',
   // Dutch.
   'gewijzigd', 'ingesteld', 'veranderd',
 };
@@ -376,7 +376,7 @@ const _asLinks = {'als', 'as'};
 
 /// The words before the one a credential is for, in English and Dutch:
 /// `password for bob: "…"`.
-const _belongsTo = {'for', 'of', 'van', 'voor'};
+const _belongsTo = {'for', 'voor'};
 
 /// One of [_changed] before the credential word in its clause:
 /// `set the password to "…"`.
