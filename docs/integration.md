@@ -329,7 +329,13 @@ The observer reports no errors (below); `onError` is only passed on.
 `BreadcrumbNames.typeName` names a type as a breadcrumb does (no type
 arguments, no leading `_`, a freezed `_$…Impl` reduced to its case), never by
 an object's text. Put in `details` only what you chose to show — a status
-enum's name, a count — never a state's `toString()`:
+enum's name, a count — never a state's `toString()`.
+
+Give the steps of one state holder the same `action`, and details. A report
+then shows the last state of each beside the crash and what changed last, as it
+does for a bloc; a step without an `action` is in the trail only. So name your
+Riverpod providers (the generator does): one without a name cannot be told from
+another.
 
 ```dart
 // Riverpod 2 (Riverpod 3 passes a ProviderObserverContext instead):
@@ -338,9 +344,12 @@ final class TrailProviderObserver extends ProviderObserver {
   @override
   void didUpdateProvider(ProviderBase<Object?> provider, Object? previous,
       Object? next, ProviderContainer container) {
+    final name = provider.name;
     Noticebird.addBreadcrumb(
-      '${provider.name ?? BreadcrumbNames.typeName('${provider.runtimeType}')} changed',
+      '${name ?? 'A provider'} changed',
+      action: name == null ? null : 'state.$name',
       category: 'state',
+      details: {'state': BreadcrumbNames.typeName('${next.runtimeType}')},
     );
   }
 }
@@ -348,7 +357,12 @@ final class TrailProviderObserver extends ProviderObserver {
 // ChangeNotifier: in the notifier, where it changes.
 void select(Mode mode) {
   _mode = mode;
-  Noticebird.addBreadcrumb('Mode selected', category: 'ui', details: {'mode': mode.name});
+  Noticebird.addBreadcrumb(
+    'Mode selected',
+    action: 'state.mode',
+    category: 'state',
+    details: {'mode': mode.name},
+  );
   notifyListeners();
 }
 ```

@@ -15,9 +15,12 @@ abstract final class BreadcrumbNames {
   /// a phone number. Empty when nothing is left.
   ///
   /// ```dart
+  /// final name = BreadcrumbNames.typeName('${notifier.runtimeType}');
   /// Noticebird.addBreadcrumb(
-  ///   '${BreadcrumbNames.typeName('${notifier.runtimeType}')} changed',
+  ///   '$name changed',
+  ///   action: 'state.$name',
   ///   category: 'state',
+  ///   details: {'status': notifier.status.name},
   /// );
   /// ```
   static String typeName(String runtimeTypeName) {
