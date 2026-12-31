@@ -30,9 +30,12 @@ import 'package:noticebird/noticebird.dart';
 ///   no step, unless the cubit passes the error to `addError`.
 /// - A bloc that overrides `onError` and reports before it calls
 ///   `super.onError` comes first: that report does not hold the step.
-/// - One failure reported twice is one step: an error that `emit` reports and
-///   the event handler after it, with the same stack trace. An error that comes
-///   back is a new step, also when it is the same `const` or enum value.
+/// - A [Bloc] that reports one failure twice while it handles an event, from
+///   `emit` and then from the event's handler, leaves one step: the same error
+///   with the same stack trace, until an event of the bloc is done. After that
+///   it is a new step. Every error a [Cubit] reports is one, so an `emit` after
+///   its `close` whose error the cubit catches and passes to `addError` leaves
+///   two.
 ///
 /// A step holds type names, as [BreadcrumbNames.typeName] writes them and cut
 /// to [TypedBreadcrumb.maxDetailStringLength], and of a change what [details]
@@ -128,6 +131,7 @@ final class NoticebirdBlocObserver extends BlocObserver {
     Object? error,
     StackTrace? stackTrace,
   ]) {
+    _factsOf(bloc).handled();
     super.onDone(bloc, event, error, stackTrace);
     observer?.onDone(bloc, event, error, stackTrace);
   }
@@ -164,7 +168,7 @@ final class NoticebirdBlocObserver extends BlocObserver {
   ) {
     try {
       final facts = _factsOf(bloc);
-      if (facts.isRepeat(error, stackTrace)) return;
+      if (bloc is Bloc && facts.isRepeat(error, stackTrace)) return;
       if (skip?.call(bloc) ?? false) return;
       Noticebird.addBreadcrumb(
         '${_blocName(bloc) ?? 'A bloc'} failed',
@@ -230,18 +234,24 @@ final class _BlocFacts {
   /// The type of the last event the bloc received.
   Type? lastEvent;
 
-  /// The identity of each error the bloc reported, by its stack trace.
-  final _reported = Expando<int>();
+  /// The identity of each error the bloc reported, by its stack trace, since
+  /// an event was last done.
+  Expando<int>? _reported;
 
-  /// Whether the bloc reported [error] with [stackTrace] before: the very same
-  /// objects, as a `rethrow` passes them on. The trace tells a failure from the
-  /// next one with the same `const` error; [StackTrace.empty], one object for
-  /// all, tells nothing.
+  /// Whether the bloc reported [error] with [stackTrace] since an event was
+  /// last done ([handled]): the very same objects, as a `rethrow` passes them
+  /// on. [StackTrace.empty], one object for all, tells nothing.
   bool isRepeat(Object error, StackTrace stackTrace) {
     if (identical(stackTrace, StackTrace.empty)) return false;
+    final reported = _reported ??= Expando<int>();
     final id = identityHashCode(error);
-    if (_reported[stackTrace] == id) return true;
-    _reported[stackTrace] = id;
+    if (reported[stackTrace] == id) return true;
+    reported[stackTrace] = id;
     return false;
   }
+
+  /// An event is done, and its handler's error reported: what comes now is
+  /// another failure, also with the same objects, which a future that several
+  /// events await gives each of them.
+  void handled() => _reported = null;
 }

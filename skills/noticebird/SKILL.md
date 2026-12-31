@@ -252,13 +252,14 @@ crashes*). There is no second callback.
   a token's shape is checked, not its meaning. At most 4 KiB, the last groups go first
   (`noticebird.dropped_values` counts them).
 - Of a Dart error the callback is asked inside `captureException`, once for each event that
-  goes; not for an `ignored` or `deduplicated` one. That can be in the middle of a build or
-  a layout: answer what is at hand, change nothing (no `setState`, no event to a bloc, no
+  is to go, also one that then turns out too large; not for an `ignored` or `deduplicated`
+  one. A repeat that a live debug session sends goes without groups. It can be asked in the
+  middle of a build or a layout: answer what is at hand, change nothing (no `setState`, no event to a bloc, no
   query), and never create a service in it.
 - It never costs the report: one that throws gives no groups, one that is slow holds the
-  report up, a step it records goes with the next event, and an error it reports itself goes
-  without groups. So does an error that work it left behind reports or does not catch; the
-  latter is reported by the client and does not reach the app's own handler.
+  report up, a step it records goes with the next event, and an error it reports itself while
+  it runs goes without groups. An error of work it leaves behind, reported later, is one like
+  any other: the callback is asked for it too.
 - Never under `regulatedStrict`; a project with that profile refuses such an event, so give
   the start that profile too.
 

@@ -1101,8 +1101,9 @@ await NoticebirdFlutter.start(
   change between foreground and background, up to 500 ms before the end. A change
   of state without one of these is not seen.
 - **The callback is asked** within the `captureException` that reports an error,
-  once for each event that goes: not for an error `shouldCapture` declines, nor
-  for a repeat that is `deduplicated`. With `nativeCrashes` it is also asked each
+  once for each event that is to go, also one that then turns out too large: not
+  for an error `shouldCapture` declines, nor for a repeat that is `deduplicated`.
+  A repeat that a live debug session (§7) sends goes without groups. With `nativeCrashes` it is also asked each
   time the run is written down: at most twice a second while steps come in, and at
   a change between foreground and background. The first time is then right after
   the start, when the app's services may not exist yet: leave their groups out
@@ -1111,9 +1112,9 @@ await NoticebirdFlutter.start(
   captured during a build or a layout. Answer what is at hand and change nothing:
   no `setState`, no event to a bloc, no query. It never costs the report. One that
   throws costs the groups of that moment, one that is slow holds the report up, a
-  step it records goes with the next event, and an error it reports itself goes
-  without groups. The same holds for work it leaves behind: an error nothing
-  catches there is reported without groups, and does not reach your own handler.
+  step it records goes with the next event, and an error it reports itself while it
+  runs goes without groups. An error of work it leaves behind, reported later, is
+  one like any other: the callback is asked for it too.
 - **At most 4 KiB**, a quarter of a feedback report's room: the last groups go
   first, so give the ones that matter for a crash first. The group `noticebird`
   counts what was left out (`dropped_values`), as in a report. It also says what an

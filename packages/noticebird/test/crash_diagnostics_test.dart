@@ -239,129 +239,167 @@ void main() {
     );
   });
 
-  group('what the callback leaves behind', () {
-    /// Runs [body] as an app does whose zone reports what nothing caught, and
-    /// answers what that zone got.
-    Future<List<Object>> inApp(
-      NoticebirdClient Function() reporter,
-      Future<void> Function(NoticebirdClient reporter) body,
+  group('work the callback starts', () {
+    test('is the app\'s to wait for, a failure too', () async {
+      for (final crashDiagnostics in [false, true]) {
+        Future<int> open() async {
+          await pumpEventQueue();
+          throw StateError('no database');
+        }
+
+        late final ready = open();
+        final reporter = client(
+          groups: () {
+            // The first to touch it, so it is opened in here.
+            ready.ignore();
+            return const {};
+          },
+          crashDiagnostics: crashDiagnostics,
+        )..feedbackMoment();
+        await reporter.captureException(ArgumentError('a'), stack);
+        final waited = () async {
+          try {
+            return await ready;
+          } catch (error) {
+            return error;
+          }
+        }();
+        expect(
+          await Future.any([
+            waited,
+            Future.delayed(const Duration(seconds: 1), () => 'waits for ever'),
+          ]),
+          isStateError,
+        );
+      }
+    });
+
+    /// The errors that reach the handler of an app that captures what nothing
+    /// caught, when an error is captured in a live debug session, where a
+    /// repeat goes too.
+    Future<List<Object>> uncaughtIn(
+      Map<String, Map<String, Object?>> Function(NoticebirdClient reporter)
+      groups,
     ) async {
       final uncaught = <Object>[];
-      late NoticebirdClient made;
+      late final NoticebirdClient reporter;
+      reporter = client(groups: () => groups(reporter));
+      late final Zone app;
       await runZonedGuarded(
         () async {
-          await body(made = reporter());
+          app = Zone.current;
+          reporter.startLiveDebugSession(
+            sessionId: 'live',
+            expiresAt: now.add(const Duration(minutes: 5)),
+          );
+          await reporter.captureException(ArgumentError('a'), stack);
           await pumpEventQueue();
         },
         (error, stackTrace) {
           uncaught.add(error);
-          made.captureException(error, stackTrace);
+          // In the app's zone, so the handler gets what this leaves behind
+          // too, as `PlatformDispatcher.onError` does.
+          app.run(() => reporter.captureException(error, stackTrace));
         },
       );
       return uncaught;
     }
 
-    NoticebirdClient live(Map<String, Map<String, Object?>> Function() groups) {
-      return client(groups: groups)..startLiveDebugSession(
-        sessionId: 'live',
-        expiresAt: now.add(const Duration(minutes: 5)),
-      );
-    }
+    /// The type of each event sent, and whether it carries groups.
+    List<(Object?, bool)> sent() => [
+      for (final event in transport.events)
+        (
+          (event['exception']! as Map)['type'],
+          event.containsKey('diagnostics'),
+        ),
+    ];
 
-    // A string is an error no Expando can know again.
-    for (final left in [StateError('left behind'), 'left behind']) {
-      test('is reported once, without groups, when it fails as a '
-          '${left.runtimeType}', () async {
-        var asked = 0;
-        final uncaught = await inApp(
-          () => live(() {
-            // Bounded, so a loop fails the test and does not hang it.
-            if (++asked < 5) Future<void>.error(left, stack);
-            return {
-              'sync': {'pending': 1},
-            };
-          }),
-          (reporter) => reporter.captureException(ArgumentError('a'), stack),
-        );
-        expect(asked, 1);
-        expect(uncaught, isEmpty);
-        expect(
-          [
-            for (final event in transport.events)
-              (
-                (event['exception']! as Map)['type'],
-                event.containsKey('diagnostics'),
-              ),
-          ],
-          unorderedEquals([
-            ('ArgumentError', true),
-            ('${left.runtimeType}', false),
-          ]),
-        );
-      });
-    }
-
-    test('is the app\'s own when no event of this client carries '
-        'groups', () async {
-      for (final (crashDiagnostics, sends) in [(false, true), (true, false)]) {
-        final uncaught = await inApp(
-          () => client(
-            groups: () {
-              Future<void>.error('left behind', stack);
-              return const {};
-            },
-            crashDiagnostics: crashDiagnostics,
-            sends: sends,
-          ),
-          (reporter) async => reporter.feedbackMoment(),
-        );
-        expect(uncaught, ['left behind']);
-      }
-    });
-
-    test('goes without groups when it reports an error itself, '
-        'later', () async {
+    test('and does not catch an error of reaches the app\'s own handler, whose '
+        'report does not go round', () async {
       var asked = 0;
-      await inApp(() {
-        late final NoticebirdClient reporter;
-        return reporter = live(() {
-          if (++asked < 5) {
-            Future<void>.delayed(Duration.zero, () {
-              reporter.captureException(StateError('later'), stack);
-            });
-          }
-          return {
-            'sync': {'pending': 1},
-          };
-        });
-      }, (reporter) => reporter.captureException(ArgumentError('a'), stack));
-      expect(asked, 1);
-      expect(transport.events, hasLength(2));
-      expect(transport.events.last, isNot(contains('diagnostics')));
-    });
-  });
-
-  test('an error a listener in another zone reports while the callback runs '
-      'goes without groups', () async {
-    var asked = 0;
-    late final NoticebirdClient reporter;
-    final listener = Zone.current.bindCallback(
-      () => reporter.captureException(StateError('b'), stack),
-    );
-    reporter = client(
-      groups: () {
-        if (++asked < 5) listener();
+      final uncaught = await uncaughtIn((_) {
+        // Bounded, so a loop fails the test and does not hang it.
+        if (++asked < 9) Future<void>.error('left behind', stack);
         return {
           'sync': {'pending': 1},
         };
-      },
-    );
-    await reporter.captureException(ArgumentError('a'), stack);
-    expect(asked, 1);
+      });
+      expect(uncaught, ['left behind', 'left behind']);
+      expect(asked, 2);
+      expect(sent(), [
+        ('ArgumentError', true),
+        ('String', true),
+        ('String', false),
+      ]);
+    });
+
+    test('and reports an error itself, later, does not go round', () async {
+      var asked = 0;
+      await uncaughtIn((reporter) {
+        if (++asked < 9) {
+          Future<void>.delayed(Duration.zero, () {
+            reporter.captureException(StateError('later'), stack);
+          });
+        }
+        return {
+          'sync': {'pending': 1},
+        };
+      });
+      expect(asked, 2);
+      expect(sent(), [
+        ('ArgumentError', true),
+        ('StateError', true),
+        ('StateError', false),
+      ]);
+    });
+  });
+
+  test('a repeat in a live debug session goes without groups until the window '
+      'is over', () async {
+    var asked = 0;
+    final reporter =
+        client(
+          groups: () => {
+            'sync': {'pending': ++asked},
+          },
+        )..startLiveDebugSession(
+          sessionId: 'live',
+          expiresAt: now.add(const Duration(minutes: 5)),
+        );
+    for (final wait in [Duration.zero, Duration.zero, _window]) {
+      now = now.add(wait);
+      await reporter.captureException(StateError('a'), stack);
+    }
     expect(
-      [for (final event in transport.events) event.containsKey('diagnostics')],
-      [false, true],
+      [for (final event in transport.events) event['diagnostics']],
+      [
+        {
+          'sync': {'pending': 1},
+        },
+        null,
+        {
+          'sync': {'pending': 2},
+        },
+      ],
     );
+  });
+
+  test('an error a live debug session sent is no repeat once it is '
+      'over', () async {
+    final reporter =
+        client(
+          groups: () => {
+            'sync': {'pending': 1},
+          },
+        )..startLiveDebugSession(
+          sessionId: 'live',
+          expiresAt: now.add(const Duration(minutes: 5)),
+        );
+    await reporter.captureException(StateError('a'), stack);
+    reporter.stopLiveDebugSession();
+    final result = await reporter.captureException(StateError('a'), stack);
+    expect(result.outcome, CaptureOutcome.sent);
+    expect(transport.events.last['diagnostics'], isNotNull);
   });
 
   group('an event over 64 KiB', () {
@@ -491,6 +529,9 @@ void main() {
     });
   });
 }
+
+/// The default [NoticebirdConfig.deduplicationWindow].
+const _window = Duration(minutes: 1);
 
 List<Object?> _messages(Map<String, Object?> event) => [
   for (final step in event['breadcrumbs'] as List? ?? const [])

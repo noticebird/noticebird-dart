@@ -240,10 +240,12 @@ final class NoticebirdConfig {
   ///
   /// - With a Dart error they are the groups as they are when it is captured.
   ///   The callback is asked within the `captureException` that reports it,
-  ///   once for each event that goes: not for an error [shouldCapture] declines,
-  ///   a repeat within [deduplicationWindow] or a client without a transport,
-  ///   nor for the steps of a live debug session. The rest of the event is made
-  ///   before it: a step it records goes with the next one. That can be in the
+  ///   once for each event that is to go, also one that is then too large or
+  ///   does not arrive: not for an error [shouldCapture] declines, a repeat
+  ///   within [deduplicationWindow] or a client without a transport, nor for the
+  ///   steps of a live debug session. Such a session sends a repeat too, without
+  ///   the groups. The rest of the event is made before the callback is asked: a
+  ///   step it records goes with the next one. That can be in the
   ///   middle of the code that failed, a build or a layout, on the main thread:
   ///   it answers what is at hand, and changes nothing.
   /// - With a report of [nativeCrashes] they are the groups as they were when
@@ -253,8 +255,8 @@ final class NoticebirdConfig {
   ///
   /// The callback never costs a report. One that throws gives that event no
   /// groups, one that is slow holds the event up, and an error it reports
-  /// itself, or that work it left behind reports or does not catch, goes without
-  /// them.
+  /// itself while it runs goes without them. An error of work it leaves behind,
+  /// reported later, is one like any other, and the callback is asked for it too.
   ///
   /// `false` (the default) neither asks for them nor keeps or sends them, those
   /// an earlier run kept included. Never under
