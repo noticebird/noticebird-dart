@@ -72,17 +72,18 @@ and it changes how you use the API:
   `captureFeedback` refuses (an empty message, a contact address, a user context, a
   related event id). Release builds drop the value or reject the report.
 
-## Five packages
+## Six packages
 
 | Package | Depend on it when |
 |---|---|
 | `noticebird_flutter` | You are a Flutter app. This is the normal case: one start wires everything. |
 | `noticebird_native` | You also want native crashes, watchdog and ANR kills (iOS MetricKit, Android `ApplicationExitInfo`). An add-on with native code; see *Native crashes*. |
 | `noticebird_bloc` | You use bloc: every state change of a bloc or a cubit as a breadcrumb, with one line. An add-on, pure Dart; see *State changes as breadcrumbs*. |
+| `noticebird_cli` | You release an app with native crashes on: `dart run noticebird_cli upload-symbols` after the build uploads its symbol files and fails when one is missing. A development dependency, no part of the app; see `docs/integration.md`, "Symbols". |
 | `noticebird` | You are a Dart program outside Flutter: the pure-Dart client the start makes. `noticebird_flutter` re-exports it. |
 | `noticebird_protocol` | You build the wire format yourself (a tool, or a client of your own). `noticebird` re-exports it. |
 
-The five are versioned together: the repository tag `v<version>` tracks them.
+The six are versioned together: the repository tag `v<version>` tracks them.
 
 ## Bootstrap
 

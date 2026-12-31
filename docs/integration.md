@@ -45,13 +45,14 @@ dependency_overrides:
       path: packages/noticebird_protocol
 ```
 
-Move every `ref` together: the five packages are released as one version.
+Move every `ref` together: the six packages are released as one version.
 
 Native crash capture is a separate add-on package, `noticebird_native`
 (§11); a consumer that does not add it carries no native code. The
 breadcrumbs of an app's blocs and cubits are one too, `noticebird_bloc` (§3),
-the only package that depends on `bloc`. A program outside Flutter uses the
-pure-Dart client `noticebird` on its own (§12).
+the only package that depends on `bloc`. The symbols of a release are uploaded
+with `noticebird_cli` (§11), which is no part of the app. A program outside
+Flutter uses the pure-Dart client `noticebird` on its own (§12).
 
 ## 2. Start
 
@@ -928,13 +929,57 @@ required-reason API.
 
 ### Symbols
 
-Frames arrive unsymbolicated — image name, debug id and offset — until
-Noticebird's debug-file upload and symbolication are available. Keep, per
-release: on iOS the archive's dSYMs, including `App.framework.dSYM` and
-`Flutter.framework.dSYM` (and `app.ios-arm64.symbols` with
-`--split-debug-info`); on Android the native debug symbols (`libapp.so`
-`.symbols` from `--split-debug-info`, the engine's `libflutter.so` symbols,
-plugin `.so` files) and the R8 `mapping.txt`.
+A native frame arrives as an image, its debug id and an offset. What turns
+the two into a function and a line is the build's **symbol files**: the dSYMs
+of an iOS app, the unstripped libraries of an Android one, R8's mapping, and
+those of Flutter's own engine. They exist only where the build ran, so upload
+them there, for every build you release.
+
+Add the command next to the other packages of §1, for development only:
+
+```yaml
+dev_dependencies:
+  noticebird_cli:
+    git:
+      url: https://github.com/noticebird/noticebird-dart.git
+      ref: v0.11.0
+      path: packages/noticebird_cli
+```
+
+After the build, in the folder of the app, run it with the project's
+**upload key** (`noticebird_sk_…`, made in the project's settings; not the
+key the app sends with) in the environment:
+
+```yaml
+- run: flutter build appbundle
+- run: dart run noticebird_cli upload-symbols --platform android
+  env:
+    NOTICEBIRD_UPLOAD_KEY: ${{ secrets.NOTICEBIRD_UPLOAD_KEY }}
+```
+
+It reads every binary out of the app as it is shipped, finds the symbols of
+each by debug id, waits until Noticebird has checked them, and exits with an
+error when one is missing. `--dry-run` shows what it would do, without a key.
+
+A Flutter app's own settings are enough for most builds. Check these:
+
+- **iOS**: Debug Information Format of the Release configuration is "DWARF
+  with dSYM File" (`DEBUG_INFORMATION_FORMAT = dwarf-with-dsym`), as
+  `flutter create` sets it.
+- **Android, Flutter before 3.42**: build with
+  `--extra-gen-snapshot-options=--no-strip`. Gradle still strips the app; the
+  Dart code's symbols stay in the build folder.
+- **`--split-debug-info`** is not needed, and it costs something: the Dart
+  errors of such a build arrive without stack frames. For an app that uses it
+  (`--obfuscate` requires it), write to a folder below `build/`, or name the
+  folder with `--symbols`.
+- **R8**: nothing to add; the command asks for `mapping.txt` when the build was
+  minified.
+
+A framework or library whose maker ships no symbols is accepted by name with
+`--accept-missing`. Not covered are source maps of a web build and the names
+`--obfuscate` gives to Dart types. The options are in the
+[README of `noticebird_cli`](../packages/noticebird_cli/README.md).
 
 ### Testing
 
