@@ -20,7 +20,7 @@ import 'text_sanitizer.dart';
 /// then a run of the same version and build lends them. The run is the current
 /// one only for a report of what it lived through: then the event has no last
 /// sign of life. With [withDiagnostics]
-/// ([NoticebirdConfig.nativeCrashDiagnostics]) it carries the app's diagnostics
+/// ([NoticebirdConfig.crashDiagnostics]) it carries the app's diagnostics
 /// of that run too, by the rules again ([restoreDiagnostics]). Under
 /// [CrashPrivacyProfile.regulatedStrict] it carries no trail and no diagnostics
 /// and the message is the exception type. What the report says of how the run

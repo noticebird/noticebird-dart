@@ -28,6 +28,9 @@ final client = NoticebirdClient(
   config: NoticebirdConfig(
     privacyProfile: CrashPrivacyProfile.privacyDefault,
     app: appMetadata,
+    // Optional: the packages that are the program's own code, so a report
+    // points at its first line there.
+    appPackages: {'my_tool'},
     // Optional: errors the app reports at a report point of its own, which
     // captures them with `filtered: false`. Every channel honours it.
     shouldCapture: (error) => error is! MyDomainError,
@@ -78,6 +81,11 @@ Native crash reports of earlier runs are an opt-in add-on:
 [`noticebird_native`](../noticebird_native), passed as
 `NoticebirdConfig.nativeCrashes`; the host calls `reportNativeCrashes()` from
 the engine that shows the UI.
+
+`NoticebirdConfig.crashDiagnostics` (off by default) sends the groups of
+`FeedbackConfig.contextDiagnostics` with a crash event too. For a Dart error the
+callback is asked inside `captureException`, in the middle of what failed: it
+answers what is at hand. It never costs the report.
 
 ## Feedback
 

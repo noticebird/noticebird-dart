@@ -35,7 +35,8 @@ description: >
   BreadcrumbLevel, AllowedTag, setRouteTemplate, isRouteTemplate, setUser, setUserId,
   CrashPrivacyProfile, regulatedStrict, CrashHttpTransport, noticebird_pk_, crash_pk_,
   CrashOfflineStore, FileCrashOfflineStore, flush, close, noticebird_native,
-  NativeCrashCapture, nativeCrashes, nativeCrashDiagnostics, reportNativeCrashes, NativeCrashCollector,
+  NativeCrashCapture, nativeCrashes, appPackages, crashDiagnostics, reportNativeCrashes,
+  NativeCrashCollector,
   NativeCrashRecord, MetricKit, ApplicationExitInfo, native crash, ANR, watchdog,
   "process the feedback", "verwerk de feedback", "feedback inbox", FB-, ticket, triage,
   list_feedback, get_feedback, get_feedback_screenshot, set_feedback_status,
@@ -70,7 +71,8 @@ and it changes how you use the API:
   mistake while you are looking: a raw route in `setRouteTemplate` or `feedbackMoment`,
   a `dependency` passed to `captureException` that the protocol refuses, and a value
   `captureFeedback` refuses (an empty message, a contact address, a user context, a
-  related event id). Release builds drop the value or reject the report.
+  related event id), and a name in `appPackages` that is no package's. Release builds drop
+  the value or reject the report.
 
 ## Six packages
 
@@ -78,7 +80,7 @@ and it changes how you use the API:
 |---|---|
 | `noticebird_flutter` | You are a Flutter app. This is the normal case: one start wires everything. |
 | `noticebird_native` | You also want native crashes, watchdog and ANR kills (iOS MetricKit, Android `ApplicationExitInfo`). An add-on with native code; see *Native crashes*. |
-| `noticebird_bloc` | You use bloc: every state change of a bloc or a cubit as a breadcrumb, with one line. An add-on, pure Dart; see *State changes as breadcrumbs*. |
+| `noticebird_bloc` | You use bloc: every state change and every failure of a bloc or a cubit as a breadcrumb, with one line. An add-on, pure Dart; see *State changes as breadcrumbs*. |
 | `noticebird_cli` | You release an app with native crashes on: `dart run noticebird_cli upload-symbols` after the build uploads its symbol files and fails when one is missing. A development dependency, no part of the app; see *Bootstrap*. |
 | `noticebird` | You are a Dart program outside Flutter: the pure-Dart client the start makes. `noticebird_flutter` re-exports it. |
 | `noticebird_protocol` | You build the wire format yourself (a tool, or a client of your own). `noticebird` re-exports it. |
@@ -104,6 +106,7 @@ native crashes and hangs included, is five steps; every other option is optional
        apiUrl: CrashHttpTransport.hostedApiUrl, // the API's base; the SDK adds its routes
        publishableKey: 'noticebird_pk_…',       // the project's; no secret, it can only send
        appName: 'my_app',                       // version and build come from the platform
+       appPackages: {'my_app'},                 // the name in your pubspec.yaml
        nativeCrashes: NativeCrashCapture(),     // noticebird_native
      );
      Bloc.observer = NoticebirdBlocObserver();  // noticebird_bloc; before the first bloc
@@ -113,6 +116,13 @@ native crashes and hangs included, is five steps; every other option is optional
    // The navigator that holds the app's pages: breadcrumbs, and the screen's route.
    MaterialApp(navigatorObservers: [NoticebirdNavigatorObserver(tracksRouteTemplate: true)]);
    ```
+
+   What this gives: a report of a Dart error points at the first line of the app's own
+   code, and names the bloc that failed and the screens shown before it. Read
+   `appPackages` from the app: `name:` in its `pubspec.yaml`, plus that of each package in
+   its own repository (`{'my_app', 'my_app_ui'}`), without `package:`; at most 16. A wrong
+   name throws in a debug build and is left out in release. Without the option the report
+   says that it does not know which lines are the app's.
 
    Without bloc: *Another library* under *State changes as breadcrumbs*.
 3. **Symbols**, in the pipeline that builds the release, after `flutter build`, in the
@@ -155,7 +165,7 @@ The other options: `httpClient` (the host's HTTP stack),
 `pii`, `dependencyOf` (*Capturing*), `breadcrumbBuffer`, `beforeBreadcrumb`
 (*Breadcrumbs*), `onFeedbackSettled`,
 `feedbackContextDiagnostics` (groups of the app's state taken with each report's
-moment), `nativeCrashDiagnostics` (the same groups with a native crash, *Native crashes*),
+moment), `crashDiagnostics` (the same groups with every crash event, *Capturing*),
 `crashStore` and `feedbackStore` (your own stores), `installErrorHandlers`,
 `background`.
 
@@ -219,14 +229,35 @@ leaves it. Pass it as a feedback report's `relatedEventId`.
 | `sent` | Delivered to the transport. Its breadcrumbs count as sent: the next event starts after them. |
 | `deduplicated` | The same error already captured inside the deduplication window (default 1 minute): the same `groupingKey`, or without one the same exception type and top app frames, line numbers aside. |
 | `queued` | Transport failed; the event sits in the retry queue for the next flush. |
-| `dropped` | Could not be captured at all — a session id the protocol refuses, an event over 64 KiB, `maxPendingEvents: 0` — or the platform refused the event for good (see `CrashTransport.send`; a flush drops it too). |
+| `dropped` | Could not be captured at all — a session id the protocol refuses, `maxPendingEvents: 0` — or the platform refused the event for good (see `CrashTransport.send`; a flush drops it too). |
 | `ignored` | The host's `shouldCapture` declined the error. |
 | `discarded` | Crash uploads are off (`uploadCrashes: false`, a key that cannot work, or a client built without a `transport`): no event was made. |
 
 The platform checks every crash event again when it arrives and refuses one that is
 invalid. The client writes each event by the protocol's rules, the limits in
 `reference/privacy-and-limits.md`: what it can repair it repairs (a value cut, a breadcrumb
-or an `extra` key left out), and an event it cannot write is `dropped` on the device.
+or an `extra` key left out; an event over 64 KiB goes without its `diagnostics`, then
+without its `extra`), and an event it cannot write is `dropped` on the device.
+
+### The app's state with an error
+
+`crashDiagnostics: true` on the start (off by default) sends the groups of
+`feedbackContextDiagnostics` with every crash event, as its `diagnostics`: of a Dart error
+as they are when it is captured, of a native crash as its run last had them (*Native
+crashes*). There is no second callback.
+
+- They leave the device without anyone pressing send, so keep content and identifiers out:
+  a token's shape is checked, not its meaning. At most 4 KiB, the last groups go first
+  (`noticebird.dropped_values` counts them).
+- Of a Dart error the callback is asked inside `captureException`, once for each event that
+  goes; not for an `ignored` or `deduplicated` one. That can be in the middle of a build or
+  a layout: answer what is at hand, change nothing (no `setState`, no event to a bloc, no
+  query), and never create a service in it.
+- It never costs the report: one that throws gives no groups, one that is slow holds the
+  report up, a step it records goes with the next event, and an error it reports itself goes
+  without groups.
+- Never under `regulatedStrict`; a project with that profile refuses such an event, so give
+  the start that profile too.
 
 ### One report per failure: one filter, one bypass
 
@@ -437,7 +468,8 @@ GoRouter(observers: [NoticebirdNavigatorObserver(describe: (route) => …)], …
 It names a route by `describe` when the host gives one and it answers — the place for a
 router's path pattern, which only the router knows — else by its `settings.name` when that
 is a template (no query, fragment or id-like segment), else by its kind
-(`MaterialPageRoute`). The rule is one of shape: a path of words (`/users/jdoe`) passes it,
+(`MaterialPageRoute`, and `PopupMenuRoute` for Flutter's private `_PopupMenuRoute`). The
+rule is one of shape: a path of words (`/users/jdoe`) passes it,
 so an app that pushes such names gives a `describe`.
 What `describe` answers leaves the device: a template or a kind, never a value the user
 typed.
@@ -630,7 +662,7 @@ exactly one block back and does nothing else (`reference/processing-reports.md`,
 ## State changes as breadcrumbs
 
 The client and the start know no state-management library. For blocs and
-cubits the add-on `noticebird_bloc` records every state change; for
+cubits the add-on `noticebird_bloc` records every state change and every failure; for
 another library, write a few lines in the observer it has.
 
 ### bloc
@@ -670,7 +702,20 @@ A `details` that throws costs only its own details, a `skip` that throws leaves
 the bloc out, a `nameOf` that throws leaves the name to the type. What the
 app's own `observer` throws reaches the bloc, as it does without this one.
 
-The observer reports no errors (below); `onError` is only passed on.
+An error a bloc reports is a step too, at level error and without an action:
+`CartBloc failed`, with the types of the `error`, of the `state` the bloc is in and of the
+`lastEvent` it received (a bloc's only). `skip` and `nameOf` hold for it, `details` is not
+asked.
+
+- `lastEvent` is the last event received, not proven to be the cause.
+- Only `addError`, an `emit` that throws and an event handler that throws reach an
+  observer. A cubit's method that throws by itself does not: catch the error and pass it to
+  `addError`.
+- The step is recorded before the app's own `observer` gets the error, so a report made
+  there holds it. A bloc's own `onError` override that reports before `super.onError` comes
+  first.
+
+The observer reports no error itself (below).
 
 ### Another library
 
@@ -774,16 +819,10 @@ await NoticebirdFlutter.start(
   moment the run is known to have lived, beside it. `native.termination` (iOS crashes) says
   whether the system's reason was `recognized` (with `terminationCode`), `unrecognized` or
   `missing`, with its namespace, never its text; absent on a report stored before 0.11.0.
-- **The app's state** goes with a native crash only with `nativeCrashDiagnostics: true`
-  (off by default): the groups of `feedbackContextDiagnostics`, no second callback, as
-  `diagnostics` of the event, as the run last had them. They then leave the device without
-  anyone pressing send, hangs included, so keep content and identifiers out: a token's shape
-  is checked, not its meaning. The callback is asked up to twice a second on the main
-  thread, the first time right after the start: answer what is at hand, and never create a
-  service in it. At most 4 KiB, the last groups go first
-  (`noticebird.dropped_values` counts them). Never under `regulatedStrict`; a project with
-  that profile refuses such an event, so give the start that profile too. Turned off, what
-  earlier runs stored is not sent either.
+- **The app's state** goes with a native crash only with `crashDiagnostics: true`
+  (*Capturing*, "The app's state with an error"): the groups as the run last had them, hangs
+  included. For that the callback is also asked up to twice a second on the main thread, the
+  first time right after the start. Turned off, what earlier runs stored is not sent either.
 - **One crash, one event**: the event id derives from the report; a resend is a replay.
   Native reports skip the deduplication window, are capped at 10 per batch, leave the live
   trail alone, and `shouldCapture` sees the `NativeCrashRecord`. While crash uploads are
@@ -850,6 +889,8 @@ Native capture: implement `NativeCrashCollector` with a fake that emits
 | A breadcrumb never arrives | `beforeBreadcrumb` answered `null` or threw for it. |
 | An event arrives without its `dependency` | The protocol refused it — a name with a capital, a space or past 48 characters, a code past 8 letters and digits — its name or code reads as a phone number, an id, an IP address or a credential, or `dependencyOf` threw or answered `null`. An explicit one the protocol refuses throws in a debug build. |
 | One outage shows as separate issues, not one incident | Their events name no `dependency`, or name the service differently (`db` here, `database` there): name the service, the same everywhere. |
+| A report does not say which lines of the stack are the app's | The start got no `appPackages`, or only names that are no package's: a debug build throws for those, a release build leaves them out. |
+| A bloc's error has no `… failed` step | A cubit's method threw without `addError`, the bloc is left out by `skip`, or its own `onError` override reported before `super.onError`. |
 | A route shows as `MaterialPageRoute` | Its name is a raw path or none: give the observer a `describe`, or name routes by their template. |
 | A feedback report names the sheet's route, or the trail is full of typing | The moment was taken at send rather than when the sheet opened; the sheet's state is not left out of the trail (`NoticebirdBlocObserver`'s `skip`, or your own observer). |
 | Stack trace is `<no-app-frames>` | Only app frames are kept — `package:` frames and, on the web, the frames of the compiled `<name>.dart.js` and its parts — and the trace held none, such as one from the engine or `canvaskit.js` alone. |
@@ -857,7 +898,7 @@ Native capture: implement `NativeCrashCollector` with a fake that emits
 | `setRouteTemplate` throws | A raw route with an id, a query or a fragment in it — pass the template. |
 | Breadcrumbs missing from an event | A previous event carried them, a chatty state holder pushed them out (leave it out: `NoticebirdBlocObserver`'s `skip`, or your own observer), or the step went over the event's 16 KiB of breadcrumbs (the oldest go first). An action or category the protocol refuses (`Route.Push`) costs only that field, never the step. |
 | A breadcrumb detail vanished | Its name names a credential, a health measure or an identity (`password`, `heartRate`, `userId`), it reads as one together with its value, it is no detail value (a space, a nested map, a number past 2^53), it is past the 16th, the step went over 512 bytes, or it is a string under `regulatedStrict`. |
-| The start throws | Deliberate: an unencrypted store under `regulatedStrict`, an `appName` the protocol refuses, or a cap outside its range. |
+| The start throws | Deliberate: an unencrypted store under `regulatedStrict`, an `appName` the protocol refuses, or a cap outside its range; in a debug build also a name in `appPackages` that is no package's. |
 | A report's diagnostics or screenshot are missing | Left out by the sanitising; its `noticebird` group says what (`dropped_values`, `screenshot_dropped`). |
 | `FeedbackConfig` or `FeedbackKind` is not found | They are in `package:noticebird_flutter/feedback.dart`, not the main library. |
 | Feedback is `FeedbackRejected(noStore)` offline | No feedback store: on the web, under `regulatedStrict` or in a `background` start without one of your own. |
@@ -865,5 +906,5 @@ Native capture: implement `NativeCrashCollector` with a fake that emits
 | Native crashes never arrive | No `nativeCrashes` at the UI start (or a client built without the start that never calls `reportNativeCrashes()`), crash uploads are off, it is a debug build without `includeDebugBuilds`, or the crash was on iOS 14 / below Android API 30 (JVM crashes excepted). |
 | A native crash on iOS is not there yet | MetricKit delivers after a next launch, sometimes only with its daily delivery. |
 | A native crash shows files and offsets, no functions | The build's symbols were not uploaded: `dart run noticebird_cli upload-symbols` in the pipeline that built it. |
-| A native crash arrives with no `diagnostics` | `nativeCrashDiagnostics` is off (the default) or was off in the run that crashed, the profile is `regulatedStrict`, there is no `feedbackContextDiagnostics` or it threw, or the run recorded no step before its last 500 ms or is not known. |
+| A native crash arrives with no `diagnostics` | `crashDiagnostics` is off (the default) or was off in the run that crashed, the profile is `regulatedStrict`, there is no `feedbackContextDiagnostics` or it threw, or the run recorded no step before its last 500 ms or is not known. |
 | A native crash arrives with no trail | Under `regulatedStrict` none is persisted; otherwise the run recorded no step before its last 500 ms, died before Dart started, or is no longer among the last five runs the device keeps. |

@@ -12,13 +12,14 @@ single value (`AppMetadata.check`, `PlatformMetadata.check`,
 `CrashUser.check`, `TypedBreadcrumb.check`, `NativeCrashInfo.check`,
 `CrashDependency.check`, `DiagnosticGroups.check`), and the `PrivacyPatterns` a client redacts by.
 
-A crash event (schema 8) carries allowlisted scalar tags, breadcrumbs (a
+A crash event (schema 8) carries the exception, with the names of the app's own
+packages when the app declared them (`appPackages`), allowlisted scalar tags, breadcrumbs (a
 message first, with optional details: `TypedBreadcrumb`), bounded
 free-form `extra` context, a bounded explicit `user` object, an optional,
 fully enumerated `native` block for crashes the operating system reported
 about an earlier run (frames as image offsets, never absolute addresses;
 when the app last lived, how the report names the reason it ended, and the
-main-thread hang it ended in), with that block optional `diagnostics`
+main-thread hang it ended in), optional `diagnostics`
 (`DiagnosticGroups`: groups of content-free values, at most 4 KiB), an
 optional `groupingKey`, the app's own grouping of an event, and an
 optional `dependency` (`CrashDependency`: the service that failed, a

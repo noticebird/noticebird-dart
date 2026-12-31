@@ -293,7 +293,7 @@ void main() {
     Duration deduplicationWindow = const Duration(minutes: 1),
     int maxPendingEvents = 10,
     CrashTransport? via,
-    bool nativeCrashDiagnostics = false,
+    bool crashDiagnostics = false,
     Map<String, Map<String, Object?>> Function()? contextDiagnostics,
   }) => NoticebirdClient(
     config: NoticebirdConfig(
@@ -302,7 +302,7 @@ void main() {
       platform: _platform,
       sessionIdFactory: () => 'current_session_000001',
       nativeCrashes: collector,
-      nativeCrashDiagnostics: nativeCrashDiagnostics,
+      crashDiagnostics: crashDiagnostics,
       feedback: FeedbackConfig(contextDiagnostics: contextDiagnostics),
       shouldCapture: shouldCapture,
       deduplicationWindow: deduplicationWindow,
@@ -1881,7 +1881,7 @@ void main() {
       ]);
     });
 
-    test('without nativeCrashDiagnostics, or under regulatedStrict, the app is '
+    test('without crashDiagnostics, or under regulatedStrict, the app is '
         'not asked for its groups', () async {
       for (final (setting, profile) in [
         (false, CrashPrivacyProfile.privacyDefault),
@@ -1892,7 +1892,7 @@ void main() {
         client(
           collector,
           profile: profile,
-          nativeCrashDiagnostics: setting,
+          crashDiagnostics: setting,
           contextDiagnostics: () {
             asked++;
             return {
@@ -1925,7 +1925,7 @@ void main() {
       };
       final reporter = client(
         collector,
-        nativeCrashDiagnostics: true,
+        crashDiagnostics: true,
         contextDiagnostics: () => groups,
       )..addBreadcrumb('One');
       expect(collector.updates.last.diagnostics, {
@@ -1955,7 +1955,7 @@ void main() {
       var fails = false;
       final reporter = client(
         collector,
-        nativeCrashDiagnostics: true,
+        crashDiagnostics: true,
         contextDiagnostics: () => fails
             ? throw StateError('observer gone')
             : {
@@ -1977,7 +1977,7 @@ void main() {
       late final NoticebirdClient reporter;
       reporter = client(
         collector,
-        nativeCrashDiagnostics: true,
+        crashDiagnostics: true,
         contextDiagnostics: () {
           asked++;
           reporter.addBreadcrumb('Asked $asked');

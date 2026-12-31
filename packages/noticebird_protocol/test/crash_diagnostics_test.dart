@@ -1,5 +1,5 @@
-// The diagnostics of a native crash event (schema 8): a feedback report's
-// groups, types and limits, within bytes of their own.
+// The diagnostics of a crash event (schema 8): a feedback report's groups,
+// types and limits, within bytes of their own.
 
 import 'package:noticebird_protocol/noticebird_protocol.dart';
 import 'package:test/test.dart';
@@ -36,24 +36,27 @@ void main() {
     });
   });
 
-  test('only an event with a native block carries them', () {
-    expectRefused(
-      v8Event(
-        diagnostics: const {
-          'sync': {'pending': DiagnosticScalar(3)},
-        },
-      ),
-      ProtocolViolation.invalidValue,
-      r'$.diagnostics',
-    );
+  test('a Dart event carries them as a native one does', () {
+    const groups = {
+      'sync': {'pending': DiagnosticScalar(3)},
+    };
+    for (final event in [
+      v8Event(diagnostics: groups),
+      nativeEvent(metricKitCrash, groups),
+    ]) {
+      expect(event.toJson()['diagnostics'], {
+        'sync': {'pending': 3},
+      });
+    }
   });
 
   test('an event without a group carries none', () {
-    expectRefused(
+    for (final event in [
+      v8Event(diagnostics: const {}),
       nativeEvent(metricKitCrash, const {}),
-      ProtocolViolation.invalidValue,
-      r'$.diagnostics',
-    );
+    ]) {
+      expectRefused(event, ProtocolViolation.invalidValue, r'$.diagnostics');
+    }
   });
 
   test('they take at most 4 KiB, a quarter of a report\'s', () {

@@ -23,6 +23,7 @@ Future<void> main() async {
     apiUrl: CrashHttpTransport.hostedApiUrl,
     publishableKey: _publishableKey,
     appName: 'noticebird_example',
+    appPackages: {'noticebird_example'}, // the name in pubspec.yaml
   );
   runApp(ExampleApp(reporter: noticebird.client));
 }

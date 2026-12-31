@@ -29,7 +29,9 @@ import 'package:noticebird/noticebird.dart';
 ///   (`TypedBreadcrumb.isDetailValue`, such as one with a space or more than
 ///   64 characters), or that reads as an identifier, is left out of the
 ///   step before it is sent, as in every breadcrumb;
-/// - else by its kind (`MaterialPageRoute`).
+/// - else by its kind, the name of its class as [BreadcrumbNames.typeName]
+///   writes it: `MaterialPageRoute`, and `PopupMenuRoute` for Flutter's own
+///   `_PopupMenuRoute`.
 ///
 /// With [tracksRouteTemplate], it also keeps the client's route template
 /// ([NoticebirdClient.setRouteTemplate]) on the topmost page of its
@@ -161,10 +163,10 @@ class NoticebirdNavigatorObserver extends NavigatorObserver {
     return _kind(route);
   }
 
-  /// The route's class without its type arguments: what kind of route it is.
+  /// The route's class as [BreadcrumbNames.typeName] writes it: what kind of
+  /// route it is. The word of the crumb's message when nothing of it is left.
   static String _kind(Route<dynamic> route) {
-    final type = route.runtimeType.toString();
-    final generic = type.indexOf('<');
-    return generic < 0 ? type : type.substring(0, generic);
+    final name = BreadcrumbNames.typeName('${route.runtimeType}');
+    return name.isEmpty ? _kindWord(route) : name;
   }
 }

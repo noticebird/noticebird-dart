@@ -1,8 +1,8 @@
 # noticebird_bloc
 
-The state changes of an app's blocs and cubits as
+The state changes and the failures of an app's blocs and cubits as
 [Noticebird](https://noticebird.com) breadcrumbs, so a crash report shows
-what the app's state did before the crash.
+what the app's state did before the crash, and which bloc failed.
 
 It is pure Dart and builds on [`noticebird`](../noticebird) and `bloc` 9.1 or
 later; an app that uses `flutter_bloc` has the latter already. The packages
@@ -34,6 +34,27 @@ them and cut to 64 characters, and never the text of an event or a state.
 Under `regulatedStrict` an event carries no detail that is a string, so
 `event` and `state` are left out there and the step still names the bloc.
 
+## A failure
+
+Every error a bloc or a cubit reports is one step too, at level error:
+
+| Field | Value |
+|---|---|
+| message | `CartBloc failed` |
+| details | `error`, the type of the error; `state`, the type of the state the bloc is in; `lastEvent`, the type of the last event it received (a bloc's only) |
+
+It has no action. An error that `emit` and then the event handler report is one
+step.
+
+- `lastEvent` is the last event the bloc received, not proven to be the cause: a
+  bloc can handle several at once.
+- `addError`, an `emit` that throws and an event handler that throws reach an
+  observer. A cubit's method that throws by itself does not, and leaves no step:
+  catch the error there and pass it to `addError`.
+- The step is there before `observer` gets the error, so a report the app makes in
+  its own observer holds it. A bloc that overrides `onError` and reports before it
+  calls `super.onError` comes first, and its report does not hold the step.
+
 ## What the app decides
 
 ```dart
@@ -53,15 +74,16 @@ Bloc.observer = NoticebirdBlocObserver(
 ```
 
 - `details` follows the rules of every breadcrumb's details: numbers, booleans
-  and short identifier-like strings, at most 16 with `event` and `state`
-  among them. Give what you chose to show, a status or a count, never what a
-  user typed. A detail named `event` or `state` replaces the type.
+  and short identifier-like strings, at most 16 with `event` and `state` among
+  them. It is asked for a change, not for a failure. Give what you chose to
+  show, a status or a count, never what a user typed. A detail named `event` or
+  `state` replaces the type.
 - A `details` that throws costs only its own details, a `skip` that throws
   leaves the bloc out, and a `nameOf` (below) that throws leaves the name to
   the type: none of them reaches the app.
 - `observer` gets its callbacks as `Bloc.observer` would, those of a bloc
-  that is left out too, before the step is recorded. What it throws reaches
-  the bloc, as it does without this package.
+  that is left out too: before the step of a change is recorded, and after that
+  of a failure. What it throws reaches the bloc, as it does without this package.
 
 A bloc that changes with every keystroke pushes the steps before it out of an
 event's 50 breadcrumbs: leave it out.
@@ -90,12 +112,12 @@ An enum value's `name` is not minified. `nameOf` names a type, so it answers
 the same for each of its blocs, never an id. Its answer is written as a
 type's name is (`Cart bloc` as `Cart_bloc`); an answer without a letter
 (a–z) or a digit counts as none. When the type's own name is not usable
-either, the step reads `A bloc changed` and has no action.
+either, the step reads `A bloc changed` and has no action, or `A bloc failed`.
 
 ## Errors
 
-The observer reports no errors: `onError` is only passed on to `observer`.
-Report an error where the app handles it, once, with
+The observer reports no errors: it records the step of a failure and passes
+`onError` on to `observer`. Report an error where the app handles it, once, with
 `Noticebird.captureException(error, stack, handled: true)`.
 
 ## Testing

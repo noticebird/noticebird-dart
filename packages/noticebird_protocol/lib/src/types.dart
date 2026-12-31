@@ -81,20 +81,36 @@ final class CrashException {
     required this.type,
     required this.sanitizedMessage,
     required this.stackTrace,
+    this.appPackages,
   });
 
   final String type;
   final String sanitizedMessage;
   final String stackTrace;
 
+  /// The Dart packages that are the app's own code (schema 8), so a reader
+  /// can point at the first line of [stackTrace] that is the app's: every
+  /// package the app declared, whether or not the trace names it, 1 to
+  /// [maxAppPackages] of them by [appPackagePattern], each once and sorted by
+  /// code unit ([String.compareTo]). `null` when the app declared none,
+  /// which is not the same as a trace without the app's code. Never beside a
+  /// `CrashEvent.nativeCrash`, whose images say which are the app's.
+  final List<String>? appPackages;
+
   static const maxTypeLength = 160;
   static const maxMessageLength = 512;
   static const maxStackTraceLength = 32768;
+  static const maxAppPackages = 16;
+
+  /// A package's name as a `package:` frame writes it: letters, digits, `_`
+  /// and `.`, a letter or `_` first, at most 64 characters.
+  static final appPackagePattern = RegExp(r'^[A-Za-z_][A-Za-z0-9_.]{0,63}$');
 
   Map<String, Object?> toJson() => {
     'type': type,
     'sanitizedMessage': sanitizedMessage,
     'stackTrace': stackTrace,
+    'appPackages': ?appPackages,
   };
 }
 

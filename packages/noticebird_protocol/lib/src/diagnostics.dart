@@ -44,8 +44,8 @@ final class DiagnosticToken extends DiagnosticValue {
   final String json;
 }
 
-/// The groups of diagnostics values a feedback report and a native crash
-/// event carry (`diagnostics`): what the app says of its own state, by group
+/// The groups of diagnostics values a feedback report and a crash event
+/// carry (`diagnostics`): what the app says of its own state, by group
 /// and key. Both take the same groups, types and limits, each within bytes of
 /// its own (`FeedbackReport.maxDiagnosticsBytes`,
 /// `CrashEvent.maxDiagnosticsBytes`).

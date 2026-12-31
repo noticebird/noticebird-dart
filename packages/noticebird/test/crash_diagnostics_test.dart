@@ -1,0 +1,303 @@
+import 'dart:convert';
+
+import 'package:noticebird/feedback.dart';
+import 'package:noticebird/noticebird.dart';
+import 'package:noticebird/testing.dart';
+import 'package:test/test.dart';
+
+/// The app's own groups with a Dart error ([NoticebirdConfig.crashDiagnostics]):
+/// when the app is asked for them, and that asking never costs the report.
+void main() {
+  late RecordingCrashTransport transport;
+  var now = DateTime.utc(2026, 12, 31, 10);
+
+  NoticebirdClient client({
+    required Map<String, Map<String, Object?>> Function() groups,
+    bool crashDiagnostics = true,
+    CrashPrivacyProfile profile = CrashPrivacyProfile.privacyDefault,
+    bool Function(Object error)? shouldCapture,
+    String sessionId = 'random_session_123456',
+    bool sends = true,
+  }) => NoticebirdClient(
+    config: NoticebirdConfig(
+      privacyProfile: profile,
+      app: NoticebirdRecorder.app,
+      platform: NoticebirdRecorder.platform,
+      sessionIdFactory: () => sessionId,
+      shouldCapture: shouldCapture,
+      crashDiagnostics: crashDiagnostics,
+      feedback: FeedbackConfig(contextDiagnostics: groups),
+    ),
+    transport: sends ? transport : null,
+    clock: () => now,
+  );
+
+  final stack = StackTrace.fromString('#0 A.b (package:app/a.dart:1:1)');
+
+  setUp(() {
+    now = DateTime.utc(2026, 12, 31, 10);
+    transport = RecordingCrashTransport();
+  });
+
+  test('an error carries the groups as they are when it is captured, by a '
+      'report\'s rules within 4 KiB', () async {
+    var pending = 1;
+    final reporter = client(
+      groups: () => {
+        'sync': {'pending': pending, 'note': 'a note in words'},
+      },
+    );
+    pending = 2;
+    await reporter.captureException(StateError('a'), stack);
+    expect(transport.events.single['diagnostics'], {
+      'sync': {'pending': 2},
+      'noticebird': {'dropped_values': 1},
+    });
+
+    await client(
+      groups: () => {
+        for (var group = 0; group < 4; group++)
+          'g$group': {for (var i = 0; i < 32; i++) 'k$i': 'v' * 40},
+      },
+    ).captureException(StateError('b'), stack);
+    final large = transport.events.last['diagnostics']! as Map;
+    expect(large.keys, ['g0', 'g1', 'noticebird']);
+    expect(
+      utf8.encode(jsonEncode(large)).length,
+      lessThanOrEqualTo(CrashEvent.maxDiagnosticsBytes),
+    );
+  });
+
+  group('the app is asked', () {
+    late int asked;
+    Map<String, Map<String, Object?>> groups() {
+      asked++;
+      return {
+        'sync': {'pending': asked},
+      };
+    }
+
+    setUp(() => asked = 0);
+
+    test('once for each event that goes, not for a repeat of one', () async {
+      final reporter = client(groups: groups);
+      for (var i = 0; i < 3; i++) {
+        await reporter.captureException(StateError('a'), stack);
+      }
+      expect(asked, 1);
+      await reporter.captureException(ArgumentError('b'), stack);
+      expect(asked, 2);
+      expect(transport.events, hasLength(2));
+    });
+
+    test('not for an error the filter declines, an event the protocol refuses '
+        'or a client that sends nothing', () async {
+      for (final (reporter, outcome) in [
+        (
+          client(groups: groups, shouldCapture: (_) => false),
+          CaptureOutcome.ignored,
+        ),
+        (client(groups: groups, sessionId: 'x'), CaptureOutcome.dropped),
+        (client(groups: groups, sends: false), CaptureOutcome.discarded),
+      ]) {
+        final result = await reporter.captureException(StateError('a'), stack);
+        expect(result.outcome, outcome);
+      }
+      expect(asked, 0);
+    });
+
+    test('not by default, and not under regulatedStrict', () async {
+      for (final reporter in [
+        client(groups: groups, crashDiagnostics: false),
+        client(groups: groups, profile: CrashPrivacyProfile.regulatedStrict),
+      ]) {
+        await reporter.captureException(StateError('a'), stack);
+        expect(transport.events.last, isNot(contains('diagnostics')));
+      }
+      expect(transport.events, hasLength(2));
+      expect(asked, 0);
+    });
+
+    test('not for the steps of a live debug session', () async {
+      final reporter = client(groups: groups)
+        ..startLiveDebugSession(
+          sessionId: 'live',
+          expiresAt: now.add(const Duration(minutes: 5)),
+        )
+        ..addBreadcrumb('List opened');
+      await pumpEventQueue();
+      expect(
+        (transport.events.single['exception']! as Map)['type'],
+        'LiveBreadcrumbSync',
+      );
+      expect(transport.events.single, isNot(contains('diagnostics')));
+      expect(asked, 0);
+      await reporter.captureException(StateError('a'), stack);
+      expect(transport.events.last['diagnostics'], isNotNull);
+    });
+  });
+
+  group('the report goes', () {
+    test('without groups when the callback throws', () async {
+      final failing = <Map<String, Map<String, Object?>> Function()>[
+        () => throw StateError('observer gone'),
+        () => throw StackOverflowError(),
+        // Throws as it is read.
+        () => {'sync': _Unreadable()},
+        () => {
+          'sync': {'at': _BrokenDate()},
+        },
+      ];
+      for (final groups in failing) {
+        final result = await client(
+          groups: groups,
+        ).captureException(StateError('a'), stack);
+        expect(result.outcome, CaptureOutcome.sent);
+        expect(transport.events.last, isNot(contains('diagnostics')));
+      }
+    });
+
+    test('as it was before the callback, however long that takes and whatever '
+        'it does to the client', () async {
+      late final NoticebirdClient reporter;
+      reporter = client(
+        groups: () {
+          now = now.add(const Duration(minutes: 3));
+          reporter
+            ..addBreadcrumb('Asked')
+            ..setRouteTemplate('/elsewhere')
+            ..setUserId(null);
+          return {
+            'sync': {'pending': 1},
+          };
+        },
+      );
+      reporter
+        ..addBreadcrumb('List opened')
+        ..setRouteTemplate('/lists/:listId')
+        ..setUserId('user_abc123');
+      await reporter.captureException(StateError('a'), stack);
+
+      final event = transport.events.single;
+      expect(event['occurredAt'], '2026-12-31T10:00:00.000Z');
+      expect(event['routeTemplate'], '/lists/:listId');
+      expect(event['user'], {'id': 'user_abc123'});
+      expect(_messages(event), ['List opened']);
+      expect(event['diagnostics'], isNotNull);
+
+      // The step it recorded is not lost: the next event has it.
+      await reporter.captureException(ArgumentError('b'), stack);
+      expect(_messages(transport.events.last).first, 'Asked');
+    });
+
+    test('once when the callback reports an error itself', () async {
+      var asked = 0;
+      late final NoticebirdClient reporter;
+      reporter = client(
+        groups: () {
+          asked++;
+          reporter
+            ..captureException(StateError('the same'), stack)
+            ..captureException(ArgumentError('its own'), stack);
+          return {
+            'sync': {'pending': 1},
+          };
+        },
+      );
+      final result = await reporter.captureException(StateError('a'), stack);
+      expect(result.outcome, CaptureOutcome.sent);
+      expect(asked, 1);
+
+      final (inner, outer) = switch (transport.events) {
+        [final inner, final outer] => (inner, outer),
+        final other => fail('two events, not ${other.length}'),
+      };
+      expect((inner['exception']! as Map)['type'], 'ArgumentError');
+      expect(inner, isNot(contains('diagnostics')));
+      expect(outer['eventId'], result.eventId);
+      expect(outer['diagnostics'], isNotNull);
+    });
+
+    test(
+      'once in a live debug session, where nothing is deduplicated',
+      () async {
+        late final NoticebirdClient reporter;
+        reporter =
+            client(
+              groups: () {
+                reporter.captureException(StateError('a'), stack);
+                return const {};
+              },
+            )..startLiveDebugSession(
+              sessionId: 'live',
+              expiresAt: now.add(const Duration(minutes: 5)),
+            );
+        await reporter.captureException(StateError('a'), stack);
+        expect(transport.events, hasLength(2));
+      },
+    );
+  });
+
+  group('an event over 64 KiB', () {
+    /// About [bytes] of `extra`: at most 20 lists of 20 texts.
+    Map<String, Object?> extraOf(int bytes) {
+      final perList = bytes ~/ 20;
+      return {
+        for (var list = 0; list < 20; list++)
+          'k$list': [
+            for (var i = 0; i < 20; i++) 'word ' * (perList ~/ 20 ~/ 5),
+          ],
+      };
+    }
+
+    final groups = {
+      'sync': {for (var i = 0; i < 32; i++) 'k$i': 'v' * 60},
+      'queue': {for (var i = 0; i < 20; i++) 'k$i': 'v' * 60},
+    };
+
+    Future<Map<String, Object?>> sent(Map<String, Object?> extra) async {
+      final reporter = client(groups: () => groups)
+        ..addBreadcrumb('List opened');
+      final result = await reporter.captureException(
+        StateError('a'),
+        stack,
+        extra: extra,
+        tags: {AllowedTag.feature: 'lists'},
+      );
+      expect(result.outcome, CaptureOutcome.sent);
+      final event = transport.events.last;
+      expect(event['eventId'], result.eventId);
+      expect(_messages(event), ['List opened']);
+      expect(event['tags'], {'feature': 'lists'});
+      return event;
+    }
+
+    test('goes without its diagnostics, then without its extra', () async {
+      final small = await sent(extraOf(40000));
+      expect(small.keys, containsAll(['diagnostics', 'extra']));
+
+      final large = await sent(extraOf(62000));
+      expect(large, isNot(contains('diagnostics')));
+      expect(large, contains('extra'));
+
+      final oversized = await sent(extraOf(90000));
+      expect(oversized, isNot(contains('extra')));
+      expect(oversized, isNot(contains('diagnostics')));
+    });
+  });
+}
+
+List<Object?> _messages(Map<String, Object?> event) => [
+  for (final step in event['breadcrumbs'] as List? ?? const [])
+    (step as Map)['message'],
+];
+
+final class _BrokenDate implements DateTime {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw StateError('no date');
+}
+
+final class _Unreadable implements Map<String, Object?> {
+  @override
+  dynamic noSuchMethod(Invocation invocation) => throw StateError('unreadable');
+}

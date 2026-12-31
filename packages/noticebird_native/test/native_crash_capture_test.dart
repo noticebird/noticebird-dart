@@ -494,7 +494,7 @@ void main() {
         platform: _platform,
         sessionIdFactory: () => 'run_0000000000000001',
         nativeCrashes: capture(),
-        nativeCrashDiagnostics: true,
+        crashDiagnostics: true,
         feedback: FeedbackConfig(
           contextDiagnostics: () => {
             'sync': {'asked': ++asked, 'note': 'in words'},

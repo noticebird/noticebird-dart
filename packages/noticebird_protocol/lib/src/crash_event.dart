@@ -119,10 +119,11 @@ final class CrashEvent {
   /// No part of the grouping: one issue per place in the code stays.
   final CrashDependency? dependency;
 
-  /// What the app said of its own state in the run that crashed (schema 8),
-  /// by group: the values a feedback report's diagnostics take, by the same
-  /// rules ([DiagnosticGroups]) within [maxDiagnosticsBytes]. Only beside a
-  /// [nativeCrash], and never empty: absent when there is none.
+  /// What the app said of its own state (schema 8), by group: when an error
+  /// was captured, or, beside a [nativeCrash], last in the run that crashed.
+  /// The values a feedback report's diagnostics take, by the same rules
+  /// ([DiagnosticGroups]) within [maxDiagnosticsBytes]. Never empty: absent
+  /// when there is none.
   final Map<String, Map<String, DiagnosticValue>>? diagnostics;
 
   /// This event as the wire's JSON object at [schemaVersion], checked by
@@ -193,6 +194,7 @@ final class CrashEvent {
       r'$.exception.stackTrace',
       maxLength: CrashException.maxStackTraceLength,
     );
+    _checkAppPackages();
     _checkNative();
     _checkGroupingKey();
     app.check();
@@ -237,6 +239,51 @@ final class CrashEvent {
     _checkDiagnostics();
   }
 
+  /// The exception's app packages: none, or a sorted list of names that are
+  /// each there once, on an event without a [nativeCrash].
+  void _checkAppPackages() {
+    final packages = exception.appPackages;
+    if (packages == null) return;
+    const path = r'$.exception.appPackages';
+    if (nativeCrash != null) {
+      throw const ProtocolException(
+        ProtocolViolation.invalidValue,
+        path,
+        'Not allowed beside a native block',
+      );
+    }
+    if (packages.isEmpty) {
+      throw const ProtocolException(
+        ProtocolViolation.invalidValue,
+        path,
+        'App packages name at least one package',
+      );
+    }
+    if (packages.length > CrashException.maxAppPackages) {
+      throw const ProtocolException(
+        ProtocolViolation.oversized,
+        path,
+        'Maximum is ${CrashException.maxAppPackages} packages',
+      );
+    }
+    for (final (index, name) in packages.indexed) {
+      if (!CrashException.appPackagePattern.hasMatch(name)) {
+        throw const ProtocolException(
+          ProtocolViolation.invalidValue,
+          '$path[]',
+          'Invalid package name',
+        );
+      }
+      if (index > 0 && packages[index - 1].compareTo(name) >= 0) {
+        throw const ProtocolException(
+          ProtocolViolation.invalidValue,
+          path,
+          'App packages are sorted, each there once',
+        );
+      }
+    }
+  }
+
   /// The [nativeCrash] and the [nativeStackTraceMarker] require each other.
   void _checkNative() {
     final native = nativeCrash;
@@ -263,13 +310,6 @@ final class CrashEvent {
   void _checkDiagnostics() {
     final groups = diagnostics;
     if (groups == null) return;
-    if (nativeCrash == null) {
-      throw const ProtocolException(
-        ProtocolViolation.invalidValue,
-        r'$.diagnostics',
-        'Only allowed beside a native block',
-      );
-    }
     if (groups.isEmpty) {
       throw const ProtocolException(
         ProtocolViolation.invalidValue,

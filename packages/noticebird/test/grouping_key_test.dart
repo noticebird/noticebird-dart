@@ -214,6 +214,51 @@ void main() {
       );
     });
 
+    test('closures and constructors do not count, so an error groups as it did '
+        'when they were not sent', () async {
+      const plain = [
+        '#0 Sync.push (package:app/sync.dart:10:3)',
+        '#3 Sync.run (package:app/sync.dart:30:3)',
+      ];
+      const between = [
+        '#1 Sync.run.<anonymous closure> (package:app/sync.dart:14:7)',
+        '#2 new Sync (package:app/sync.dart:4:7)',
+      ];
+      expect(
+        await outcomes([
+          (StateError('a'), plain.join('\n')),
+          (StateError('b'), [plain[0], ...between, plain[1]].join('\n')),
+          // Nor when they are all there is.
+          (ArgumentError('c'), '#0 other (dart:core/x.dart:1:1)'),
+          (ArgumentError('d'), between.join('\n')),
+        ]),
+        [
+          CaptureOutcome.sent,
+          CaptureOutcome.deduplicated,
+          CaptureOutcome.sent,
+          CaptureOutcome.deduplicated,
+        ],
+      );
+    });
+
+    test('closures take no place among the top 8', () async {
+      String stack(String eighth) => [
+        for (var i = 0; i < 7; i++) ...[
+          '#${2 * i} Step$i.run (package:app/step$i.dart:1:1)',
+          '#${2 * i + 1} Step$i.run.<anonymous closure> (package:app/step$i.dart:2:1)',
+        ],
+        '#14 $eighth (package:app/eighth.dart:1:1)',
+      ].join('\n');
+
+      expect(
+        await outcomes([
+          (StateError('a'), stack('First.call')),
+          (StateError('a'), stack('Second.call')),
+        ]),
+        [CaptureOutcome.sent, CaptureOutcome.sent],
+      );
+    });
+
     test('a dart2js stack, with no package: frame, is deduplicated by its '
         'type alone', () async {
       expect(

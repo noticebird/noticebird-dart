@@ -1,6 +1,7 @@
 // NoticebirdBlocObserver: the steps that real blocs and cubits leave in the
 // event a real client builds.
 
+import 'dart:async';
 import 'dart:collection';
 
 import 'package:bloc/bloc.dart';
@@ -296,22 +297,150 @@ void main() {
       );
     });
 
-    test('that throws reaches the bloc, whose change then leaves no '
-        'step', () async {
+    test('that throws reaches the bloc, whose change then leaves only its '
+        'failure', () async {
       Bloc.observer = NoticebirdBlocObserver(observer: _RefusingObserver());
       final cubit = SessionCubit();
       expect(() => cubit.signIn(_email), throwsStateError);
       expect(cubit.state, const SignedOut());
-      expect(await trail(), isEmpty);
+      expect(
+        [for (final step in await trail()) step['message']],
+        ['SessionCubit failed'],
+      );
     });
   });
 
-  test('an error of a bloc is not captured', () async {
-    final own = _CallbackObserver();
-    Bloc.observer = NoticebirdBlocObserver(observer: own);
-    CounterCubit().fail(StateError('failed'));
-    expect(own.callbacks, hasLength(2));
-    expect(await trail(), isEmpty); // the trail's own capture is the only one
+  group('a failure', () {
+    /// The step of a failure of [bloc] as the trail writes it.
+    Map<String, Object?> failed(
+      String bloc, {
+      String error = 'StateError',
+      String? state,
+      String? lastEvent,
+    }) => {
+      'message': '$bloc failed',
+      'category': 'bloc',
+      'level': 'error',
+      'details': {'error': error, 'state': ?state, 'lastEvent': ?lastEvent},
+    };
+
+    /// The messages of the failures in the trail.
+    Future<List<Object?>> failures() async => [
+      for (final step in await trail())
+        if (step['level'] == 'error') step['message'],
+    ];
+
+    test('of a cubit is one step with its error and its state', () async {
+      Bloc.observer = const NoticebirdBlocObserver();
+      CounterCubit().fail(StateError(_email));
+      expect(await trail(), [failed('CounterCubit', state: 'int')]);
+    });
+
+    test('of a bloc names the last event it got too', () async {
+      Bloc.observer = const NoticebirdBlocObserver();
+      await (FailingBloc()..add(const SignIn(_email))).close();
+      expect(await trail(), [
+        failed('FailingBloc', state: 'SignedOut', lastEvent: 'SignIn'),
+      ]);
+    });
+
+    test('never carries the text of an error, an event or a state', () async {
+      Bloc.observer = const NoticebirdBlocObserver();
+      await (FailingBloc()..add(const SignIn(_email))).close();
+      // As the client recorded it, before it redacts anything.
+      final step = recorder.client.recentBreadcrumbs.single;
+      expect('${step.toJson()}', isNot(contains('jane')));
+    });
+
+    test('is in the event the app\'s own observer captures', () async {
+      final reports = <Future<Object?>>[];
+      Bloc.observer = NoticebirdBlocObserver(
+        observer: _ReportingObserver(
+          (error, stackTrace) =>
+              reports.add(recorder.client.captureException(error, stackTrace)),
+        ),
+      );
+      await (FailingBloc()..add(const SignIn(_email))).close();
+      await Future.wait(reports);
+
+      final steps = recorder.events.single['breadcrumbs']! as List<Object?>;
+      expect(steps.single, containsPair('message', 'FailingBloc failed'));
+    });
+
+    test('is not captured, and reaches the app\'s own observer', () async {
+      final own = _CallbackObserver();
+      Bloc.observer = NoticebirdBlocObserver(observer: own);
+      CounterCubit().fail(StateError('failed'));
+      expect(own.callbacks, hasLength(2));
+      // The trail's own capture is the only one.
+      expect(await failures(), ['CounterCubit failed']);
+    });
+
+    test('that emit and the handler both report is one step', () async {
+      final own = _CallbackObserver();
+      Bloc.observer = NoticebirdBlocObserver(observer: own);
+      final uncaught = <Object>[];
+      await runZonedGuarded(
+        () => (RefusedBloc()..add(1)).close(),
+        (error, _) => uncaught.add(error),
+      );
+      expect(uncaught, hasLength(1));
+      expect(
+        own.callbacks.where((c) => '${(c! as List).first}'.contains('onError')),
+        hasLength(2),
+      );
+      expect(await failures(), ['RefusedBloc failed']);
+    });
+
+    test('of the same error object after another event or change is a new '
+        'one', () async {
+      Bloc.observer = const NoticebirdBlocObserver();
+      final error = StateError('the same');
+      final bloc = RethrowingBloc(error)..add(1);
+      await pumpEventQueue();
+      bloc.add(2);
+      await bloc.close();
+      CounterCubit()
+        ..fail(error)
+        ..emit(1)
+        ..fail(error);
+      expect(await failures(), [
+        'RethrowingBloc failed',
+        'RethrowingBloc failed',
+        'CounterCubit failed',
+        'CounterCubit failed',
+      ]);
+    });
+
+    test('of two blocs with the same error is one step each', () async {
+      Bloc.observer = const NoticebirdBlocObserver();
+      final error = StateError('shared');
+      CounterCubit().fail(error);
+      CounterCubit().fail(error);
+      expect(await failures(), ['CounterCubit failed', 'CounterCubit failed']);
+    });
+
+    test('is named by nameOf, and does not ask details', () async {
+      Bloc.observer = NoticebirdBlocObserver(
+        nameOf: (_) => 'Cart',
+        details: (_, _, _) => fail('details are of a change'),
+      );
+      CounterCubit().fail(StateError('failed'));
+      expect(await trail(), [failed('Cart', state: 'int')]);
+    });
+
+    test('without a usable name is of a bloc', () async {
+      Bloc.observer = const NoticebirdBlocObserver();
+      // ignore: invalid_use_of_protected_member
+      __().addError(StateError('failed'), StackTrace.empty);
+      expect(await trail(), [failed('A bloc', state: 'int')]);
+    });
+
+    test('of a bloc left out leaves no step', () async {
+      Bloc.observer = NoticebirdBlocObserver(skip: (_) => true);
+      CounterCubit().fail(StateError('failed'));
+      expect(await trail(), isEmpty);
+    });
   });
 }
 
@@ -379,6 +508,33 @@ final class CounterBloc extends Bloc<int, int> {
   }
 }
 
+final class FailingBloc extends Bloc<SignIn, SessionState> {
+  FailingBloc() : super(const SignedOut()) {
+    on<SignIn>((event, emit) => addError(StateError(event.email)));
+  }
+}
+
+/// Its state is refused, so `emit` reports the error, and the handler that
+/// lets it through reports it again.
+final class RefusedBloc extends Bloc<int, int> {
+  RefusedBloc() : super(0) {
+    on<int>((event, emit) => emit(event));
+  }
+
+  @override
+  void onChange(Change<int> change) {
+    super.onChange(change);
+    throw StateError('refused');
+  }
+}
+
+/// Every event fails with the same object.
+final class RethrowingBloc extends Bloc<int, int> {
+  RethrowingBloc(Object error) : super(0) {
+    on<int>((event, emit) => addError(error, StackTrace.empty));
+  }
+}
+
 /// A type whose name leaves nothing.
 // ignore: camel_case_types
 final class __ extends Cubit<int> {
@@ -420,6 +576,18 @@ final class _RefusingObserver extends BlocObserver {
   void onChange(BlocBase<dynamic> bloc, Change<dynamic> change) {
     super.onChange(bloc, change);
     throw StateError('refused');
+  }
+}
+
+/// An app's observer that reports every error itself.
+final class _ReportingObserver extends BlocObserver {
+  const _ReportingObserver(this.report);
+  final void Function(Object error, StackTrace stackTrace) report;
+
+  @override
+  void onError(BlocBase<dynamic> bloc, Object error, StackTrace stackTrace) {
+    super.onError(bloc, error, stackTrace);
+    report(error, stackTrace);
   }
 }
 

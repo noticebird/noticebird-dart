@@ -42,9 +42,11 @@ final class FeedbackConfig {
   /// queue (`NoticebirdFlutter.start(feedbackContextDiagnostics:)`). Asked when the moment is taken; one
   /// that throws adds nothing. Its values are sanitised as the host's are.
   ///
-  /// With `NoticebirdConfig.nativeCrashDiagnostics` a native crash carries
-  /// them too, and this is asked up to twice a second while the app records
-  /// steps, the first time right after the client is made: answer what is at
-  /// hand, without work, and never create a service in it.
+  /// With `NoticebirdConfig.crashDiagnostics` a crash event carries them too,
+  /// and this is asked more often: when an error is captured, in the middle of
+  /// the code that failed, and, with a native capture, up to twice a second while
+  /// the app records steps, the first time right after the client is made. So
+  /// answer what is at hand, without work, change nothing, and never create a
+  /// service in it.
   final Map<String, Map<String, Object?>> Function()? contextDiagnostics;
 }

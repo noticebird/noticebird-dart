@@ -4,8 +4,8 @@
 // that is a template, or the route's kind, so a raw path never reaches the
 // trail by default.
 
-import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
+import 'package:material_ui/material_ui.dart';
 import 'package:noticebird_flutter/noticebird_flutter.dart';
 import 'package:noticebird_flutter/testing.dart';
 
@@ -37,6 +37,10 @@ final class _Route extends PageRouteBuilder<void> {
         pageBuilder: (_, _, _) => const SizedBox(),
       );
 }
+
+/// A route whose class leaves no name.
+// ignore: camel_case_types
+final class __ extends _Sheet {}
 
 void main() {
   late NoticebirdClient client;
@@ -191,12 +195,12 @@ void main() {
       ],
     );
     expect(client.recentBreadcrumbs[1].details, {
-      'route': '_Sheet',
+      'route': 'Sheet',
       'from': '/home',
     });
     expect(client.recentBreadcrumbs[2].details, {
       'route': '/home',
-      'from': '_Sheet',
+      'from': 'Sheet',
     });
   });
 
@@ -208,7 +212,7 @@ void main() {
       ..didPush(_Route('/lists/42'), null)
       ..didPush(_Route(null), null);
 
-    expect(trail().map((crumb) => crumb.$2), ['_Route', '_Route', '_Route']);
+    expect(trail().map((crumb) => crumb.$2), ['Route', 'Route', 'Route']);
   });
 
   test(
@@ -250,6 +254,52 @@ void main() {
       });
     },
   );
+
+  testWidgets('an event names the pages and menus of Flutter itself, whose '
+      'classes are private', (tester) async {
+    final recorder = NoticebirdRecorder();
+    addTearDown(recorder.close);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Navigator(
+          observers: [NoticebirdNavigatorObserver(client: recorder.client)],
+          pages: const [MaterialPage<void>(child: Scaffold(body: Text('a')))],
+          onDidRemovePage: (_) {},
+        ),
+      ),
+    );
+    final context = tester.element(find.text('a'));
+    showMenu<void>(
+      context: context,
+      items: const [PopupMenuItem<void>(child: Text('b'))],
+      position: RelativeRect.fill,
+    ).ignore();
+    await tester.pumpAndSettle();
+    await recorder.client.captureException(
+      StateError('failed'),
+      StackTrace.empty,
+    );
+
+    final event = recorder.events.single;
+    expect(event['breadcrumbDrops'], isNull);
+    final steps = event['breadcrumbs']! as List;
+    expect(
+      [for (final step in steps) (step as Map)['message']],
+      ['Opened page', 'Opened popup'],
+    );
+    expect(
+      [for (final step in steps) (step as Map)['details']],
+      [
+        {'route': 'PageBasedMaterialPageRoute'},
+        {'route': 'PopupMenuRoute', 'from': 'PageBasedMaterialPageRoute'},
+      ],
+    );
+  });
+
+  test('a route whose class leaves no name is named by its kind', () {
+    NoticebirdNavigatorObserver(client: client).didPush(__(), null);
+    expect(trail().single.$2, 'popup');
+  });
 
   test('the host\'s describe names a route first', () {
     final observer = NoticebirdNavigatorObserver(

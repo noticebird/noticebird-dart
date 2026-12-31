@@ -17,6 +17,7 @@ await NoticebirdFlutter.start(
   apiUrl: api,
   publishableKey: key,
   appName: 'my_app',
+  appPackages: {'my_app'}, // the name in your pubspec.yaml, for Dart errors
   nativeCrashes: NativeCrashCapture(),
 );
 ```
@@ -41,9 +42,10 @@ absolute addresses, registers, other threads, log buffers, paths or identity —
 and kept in app-private storage excluded from backups. Debug builds are
 excluded unless `includeDebugBuilds: true`.
 
-`nativeCrashDiagnostics: true` on the start sends the app's own diagnostics
+`crashDiagnostics: true` on the start sends the app's own diagnostics
 groups (`feedbackContextDiagnostics`), as the run last had them, with each
-report. Off by default, never under `regulatedStrict`; the groups are written to
+report, and as they are then with a Dart error. Off by default, never under
+`regulatedStrict`; the groups are written to
 the same storage, at most twice a second and 4 KiB.
 
 Declare **Crash Data** in the App Store privacy details and **Crash logs** in

@@ -40,6 +40,7 @@ void main() {
         groupingKey: null,
         breadcrumbDrops: null,
         dependency: null,
+        diagnostics: null,
       ).toJson();
       expect(json.keys, isNot(contains('routeTemplate')));
       expect(json.keys, isNot(contains('user')));
