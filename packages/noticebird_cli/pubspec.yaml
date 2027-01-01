@@ -1,6 +1,6 @@
 name: noticebird_cli
 description: One command that uploads every symbol file of a Flutter build to Noticebird, and fails when one is missing.
-version: 0.11.0
+version: 0.11.1
 publish_to: 'none'
 resolution: workspace
 repository: https://github.com/noticebird/noticebird-dart
@@ -12,7 +12,7 @@ environment:
 dependencies:
   args: ^2.5.0
   crypto: ^3.0.6
-  noticebird: ^0.11.0
+  noticebird: ^0.11.1
 
 dev_dependencies:
   lints: ^5.0.0

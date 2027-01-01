@@ -21,36 +21,36 @@ dependencies:
   noticebird_flutter:
     git:
       url: https://github.com/noticebird/noticebird-dart.git
-      ref: v0.11.0
+      ref: v0.11.1
       path: packages/noticebird_flutter
   noticebird_native:
     git:
       url: https://github.com/noticebird/noticebird-dart.git
-      ref: v0.11.0
+      ref: v0.11.1
       path: packages/noticebird_native
   noticebird_bloc: # only for an app that uses bloc
     git:
       url: https://github.com/noticebird/noticebird-dart.git
-      ref: v0.11.0
+      ref: v0.11.1
       path: packages/noticebird_bloc
 
 dev_dependencies:
   noticebird_cli:
     git:
       url: https://github.com/noticebird/noticebird-dart.git
-      ref: v0.11.0
+      ref: v0.11.1
       path: packages/noticebird_cli
 
 dependency_overrides:
   noticebird:
     git:
       url: https://github.com/noticebird/noticebird-dart.git
-      ref: v0.11.0
+      ref: v0.11.1
       path: packages/noticebird
   noticebird_protocol:
     git:
       url: https://github.com/noticebird/noticebird-dart.git
-      ref: v0.11.0
+      ref: v0.11.1
       path: packages/noticebird_protocol
 ```
 

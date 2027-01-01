@@ -53,6 +53,10 @@ enum DarwinTables {
         31: "SIGUSR2",
     ]
 
+    /// The namespaces of RunningBoard's domain numbers, each as the crash log of
+    /// the same termination names it.
+    static let runningBoardDomains: [UInt64: String] = [10: "FRONTBOARD"]
+
     /// The watchdog's termination code ("ate bad food").
     static let watchdogTerminationCode = "0x8badf00d"
 }

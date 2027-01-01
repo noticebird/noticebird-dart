@@ -1,5 +1,9 @@
-## Unreleased
+## 0.11.1
 
+- iOS 27: the reason the system gives for stopping an app is read in its new
+  spelling (`<RBSTerminateContext| domain:10 code:0x8BADF00D …`). An app that
+  hung until the watchdog stopped it is a `watchdogKill` again; 0.11.0 reported
+  a `crash` with an `unrecognized` termination.
 - Android: an uncaught Java or Kotlin exception no longer reports the time the
   system's crash dialog was open as a hang of the main thread
   (`mainThreadHang`). A hang that was there before the crash is still told, as

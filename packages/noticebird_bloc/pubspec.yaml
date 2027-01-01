@@ -1,6 +1,6 @@
 name: noticebird_bloc
 description: The state changes of an app's blocs and cubits as Noticebird breadcrumbs, by type name, from one BlocObserver.
-version: 0.11.0
+version: 0.11.1
 publish_to: 'none'
 resolution: workspace
 repository: https://github.com/noticebird/noticebird-dart
@@ -11,7 +11,7 @@ environment:
 
 dependencies:
   bloc: ^9.1.0
-  noticebird: ^0.11.0
+  noticebird: ^0.11.1
 
 dev_dependencies:
   lints: ^5.0.0

@@ -112,6 +112,24 @@ final class NormalizerFixtureTests: XCTestCase {
         assertValidRecord(record)
     }
 
+    /// What an iPhone on iOS 27.2.1 gave for an app that did not answer: the
+    /// reason is RunningBoard's, with the number of its domain.
+    func testTheWatchdogAsIOS27SpellsIt() throws {
+        let data = try fixtureData("crash_watchdog_running_board")
+        let record = try XCTUnwrap(NativeCrashNormalizer.normalize(data, context: context()))
+        let fields = record.fields
+        XCTAssertEqual(fields.kind, .watchdogKill)
+        XCTAssertEqual(fields.terminationCode, "0x8badf00d")
+        XCTAssertEqual(fields.termination, .init(state: .recognized, namespace: "FRONTBOARD"))
+        XCTAssertEqual(fields.signal, "SIGKILL")
+        XCTAssertEqual(fields.images.filter(\.inApp).map(\.name), ["App", "Flutter", "Runner"])
+        let stored = record.json.canonicalJSON
+        for text in ["RBSTerminateContext", "transgression", "com.example.app", "Visibility"] {
+            XCTAssertFalse(stored.contains(text), text)
+        }
+        assertValidRecord(record)
+    }
+
     /// The reason as a crash log of the device spells it: no code by the
     /// spelling MetricKit documents, and free text that must stay behind.
     func testAReasonWithoutAReadableCodeIsUnrecognized() throws {

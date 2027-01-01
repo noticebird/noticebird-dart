@@ -1,3 +1,7 @@
+## 0.11.1
+
+Moves with `noticebird_native` 0.11.1. No change in this package.
+
 ## 0.11.0
 
 New package: `dart run noticebird_cli upload-symbols` uploads every symbol

@@ -1,3 +1,7 @@
+## 0.11.1
+
+Moves with `noticebird_native` 0.11.1. No change in this package.
+
 ## 0.11.0
 
 New package: `NoticebirdBlocObserver` records the state changes of an app's

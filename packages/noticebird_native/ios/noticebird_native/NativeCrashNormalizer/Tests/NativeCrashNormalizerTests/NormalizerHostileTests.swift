@@ -63,6 +63,17 @@ final class NormalizerHostileTests: XCTestCase {
             ("Namespace SIGNAL", nil),
             ("code 0xb", nil),
             ("", nil),
+            ("<RBSTerminateContext| domain:10 code:0x8BADF00D explanation:x>", "0x8badf00d"),
+            ("<RBSTerminateContext| domain:10 code:2343432205>", "0x8badf00d"),
+            ("<RBSTerminateContext| domain:99 code:0xDEAD10CC explanation:x>", "0xdead10cc"),
+            ("<RBSTerminateContext| domain:10 code:0xbadz>", nil),
+            ("<RBSTerminateContext| domain:10 code:>", nil),
+            ("<RBSTerminateContext| domain:10 explanation:x code:0x8BADF00D>", nil),
+            ("<RBSTerminateContext| domain:x code:0x8BADF00D>", nil),
+            ("<RBSTerminateContext| code:0x8BADF00D>", nil),
+            ("killed by <RBSTerminateContext| domain:10 code:0x8BADF00D>", nil),
+            // What follows is free text, in this spelling too.
+            ("<RBSTerminateContext| domain:10 explanation:Code 0xb>", nil),
         ]
         for (reason, expected) in cases {
             XCTAssertEqual(Sanitize.terminationCode(reason), expected, reason)
@@ -96,6 +107,10 @@ final class NormalizerHostileTests: XCTestCase {
             ("Code 1, Namespace SIGNAL", nil),
             ("killed by Namespace SIGNAL", nil),
             ("", nil),
+            ("<RBSTerminateContext| domain:10 code:0x1 explanation:x>", "FRONTBOARD"),
+            // A domain of which no report said what it is.
+            ("<RBSTerminateContext| domain:99 code:0x1 explanation:x>", nil),
+            ("<RBSTerminateContext| domain:10 explanation:Namespace SIGNAL>", nil),
         ]
         for (reason, expected) in cases {
             XCTAssertEqual(Sanitize.terminationNamespace(reason), expected, reason)

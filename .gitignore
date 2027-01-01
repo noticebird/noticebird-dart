@@ -12,3 +12,6 @@ build/
 /AGENTS.md
 /CLAUDE.md
 /.claude/
+
+# What Xcode keeps beside a Swift package.
+.swiftpm/

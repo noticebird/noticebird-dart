@@ -351,31 +351,11 @@ enum Sanitize {
     /// The code of a termination reason (`Namespace FRONTBOARD, Code
     /// 0x8badf00d`, or the same code in decimal) as lowercase hex.
     static func terminationCode(_ reason: String) -> String? {
-        let bytes = Array(reason.utf8.prefix(4096))
-        let marker = Array("Code ".utf8)
-        guard bytes.count >= marker.count else { return nil }
-        var start: Int?
-        for position in 0...(bytes.count - marker.count) where bytes[position..<(position + marker.count)].elementsEqual(marker) {
-            start = position + marker.count
-            break
-        }
-        guard var index = start else { return nil }
-        let hex = index + 1 < bytes.count && bytes[index] == UInt8(ascii: "0")
-            && (bytes[index + 1] == UInt8(ascii: "x") || bytes[index + 1] == UInt8(ascii: "X"))
-        if hex { index += 2 }
-        let digitsStart = index
-        while index < bytes.count, hex ? isHexDigit(bytes[index]) : Pattern.isDigit(bytes[index]) {
-            index += 1
-        }
-        // The number must end where the word ends.
-        if index < bytes.count, Pattern.isAlphanumeric(bytes[index]) || bytes[index] == Pattern.underscore {
-            return nil
-        }
-        let digits = String(decoding: bytes[digitsStart..<index], as: UTF8.self)
-        guard !digits.isEmpty, digits.count <= (hex ? 16 : 20),
-              let value = UInt64(digits, radix: hex ? 16 : 10)
-        else { return nil }
-        return "0x" + String(value, radix: 16)
+        let bytes = reason.utf8.prefix(maxReasonBytes)
+        let code = bytes.starts(with: runningBoardStart.utf8)
+            ? runningBoardReason(bytes)?.code
+            : spelledCode(bytes)
+        return code.map { "0x" + String($0, radix: 16) }
     }
 
     /// The namespace of a termination reason (`Namespace FRONTBOARD, Code
@@ -383,11 +363,58 @@ enum Sanitize {
     /// word does not fit the contract's pattern. Only at the start: what
     /// follows is free text, which may name anything.
     static func terminationNamespace(_ reason: String) -> String? {
+        if let (domain, _) = runningBoardReason(reason.utf8.prefix(maxReasonBytes)) {
+            return DarwinTables.runningBoardDomains[domain]
+        }
         let marker = "Namespace "
         guard reason.hasPrefix(marker) else { return nil }
         let word = reason.dropFirst(marker.count).prefix { $0 != "," && !$0.isWhitespace }
         let namespace = String(word)
         return Pattern.namespace(namespace) ? namespace : nil
+    }
+
+    private static let maxReasonBytes = 4096
+
+    /// How a reason of RunningBoard starts, which is what MetricKit gives on
+    /// iOS 27: `<RBSTerminateContext| domain:10 code:0x8BADF00D explanation:…`.
+    private static let runningBoardStart = "<RBSTerminateContext|"
+
+    private static func runningBoardReason(_ reason: Substring.UTF8View) -> (domain: UInt64, code: UInt64)? {
+        guard let domain = number(in: reason, after: runningBoardStart + " domain:"),
+              let code = number(in: domain.rest, after: " code:")
+        else { return nil }
+        return (domain.value, code.value)
+    }
+
+    /// The number after the first `Code ` of [reason].
+    private static func spelledCode(_ reason: Substring.UTF8View) -> UInt64? {
+        let marker = "Code "
+        var rest = reason
+        while !rest.isEmpty {
+            if rest.starts(with: marker.utf8) { return number(in: rest, after: marker)?.value }
+            rest = rest.dropFirst()
+        }
+        return nil
+    }
+
+    /// The number, decimal or with `0x` in hex, that [text] has right after
+    /// the [marker] it starts with, and what follows. It must end where the
+    /// word ends.
+    private static func number(
+        in text: Substring.UTF8View,
+        after marker: String
+    ) -> (value: UInt64, rest: Substring.UTF8View)? {
+        guard text.starts(with: marker.utf8) else { return nil }
+        let word = text.dropFirst(marker.utf8.count)
+        let hex = word.starts(with: "0x".utf8) || word.starts(with: "0X".utf8)
+        let number = hex ? word.dropFirst(2) : word
+        let digits = number.prefix { hex ? isHexDigit($0) : Pattern.isDigit($0) }
+        let rest = number.dropFirst(digits.count)
+        if let next = rest.first, Pattern.isAlphanumeric(next) || next == Pattern.underscore { return nil }
+        guard digits.count <= (hex ? 16 : 20),
+              let value = UInt64(String(decoding: digits, as: UTF8.self), radix: hex ? 16 : 10)
+        else { return nil }
+        return (value, rest)
     }
 
     private static func isHexDigit(_ byte: UInt8) -> Bool {
