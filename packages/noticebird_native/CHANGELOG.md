@@ -1,3 +1,10 @@
+## Unreleased
+
+- Android: an uncaught Java or Kotlin exception no longer reports the time the
+  system's crash dialog was open as a hang of the main thread
+  (`mainThreadHang`). A hang that was there before the crash is still told, as
+  long as it had lasted by then.
+
 ## 0.11.0
 
 Moves with `noticebird` and `noticebird_protocol` 0.11.0: crash events are of

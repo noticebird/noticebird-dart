@@ -150,6 +150,35 @@ class HangLifeCycleTest {
     }
 
     @Test
+    fun `the silence after a JVM crash, behind the system's dialog, is no hang of anyone`() {
+        // The main thread dies itself, 200 ms after a ping it will not answer.
+        val crashed = Process().started()
+        crashed.ticks(1)
+        crashed.pass(200)
+        crashed.platform.record!!(Thread.currentThread(), IllegalStateException("main"))
+        crashed.hangFor(46_000)
+        assertTrue(crashed.hangFile() != null)
+
+        assertEquals(0, Process().core.register())
+
+        assertNull(stored().single().mainThreadHang)
+        assertNull(crashed.hangFile())
+    }
+
+    @Test
+    fun `a JVM crash during the hang takes it as long as it had lasted by then`() {
+        val hung = Process().started()
+        hung.hangFor(3_000)
+        val open = hung.hangFile()!!.record
+        hung.platform.record!!(Thread.currentThread(), IllegalStateException("background"))
+        hung.ticks(20)
+
+        Process().core.register()
+
+        assertEquals(MainThreadHang(open.occurredAtMs, 3_000), stored().single().mainThreadHang)
+    }
+
+    @Test
     fun `without a report of the system the open hang becomes one of its own, once`() {
         val hung = Process().started()
         hung.hangFor(4_000)

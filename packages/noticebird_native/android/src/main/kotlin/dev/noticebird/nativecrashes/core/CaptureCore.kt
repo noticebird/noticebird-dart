@@ -362,7 +362,7 @@ internal class CaptureCore(
                     hungRunOf(it.record, hung) == run.runId
             }
             if (crash != null) {
-                store.giveHang(crash, hang.record)
+                hangAtCrash(hang.record, crash.record)?.let { store.giveHang(crash, it) }
             } else if (!exitsRead) {
                 return false
             } else {
@@ -371,6 +371,18 @@ internal class CaptureCore(
         }
         store.deleteHang(run.runId)
         return added
+    }
+
+    /**
+     * [hang] as it was when the run [crash]ed; null when it was none yet. The
+     * system keeps a process alive after an uncaught exception, for as long as
+     * its dialog is open, and a main thread that died answers nobody meanwhile.
+     * Every other fatal report is dated when the process was gone.
+     */
+    private fun hangAtCrash(hang: NativeCrashRecord, crash: NativeCrashRecord): NativeCrashRecord? {
+        if (crash.source != RecordSource.JVM) return hang
+        val lastedMs = minOf(hang.durationMs ?: 0, crash.occurredAtMs - hang.occurredAtMs)
+        return if (lastedMs < HangWatch.THRESHOLD_MS) null else hang.copy(durationMs = lastedMs)
     }
 
     /** The one of the [hung] runs [crash] is the end of: the run it names, else its process. */
